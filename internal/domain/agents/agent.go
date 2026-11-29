@@ -23,6 +23,7 @@ type GenerationStreamEventType string
 const (
 	GenerationStreamEventToken GenerationStreamEventType = "token"
 	GenerationStreamEventRetry GenerationStreamEventType = "retry"
+	GenerationStreamEventStage GenerationStreamEventType = "stage"
 )
 
 // GenerationStreamEvent 承载一次生成请求中的有序实时输出
@@ -31,6 +32,7 @@ type GenerationStreamEvent struct {
 	Token      string
 	RetryCount int
 	Critique   string
+	Stage      string
 }
 
 // GenerationStreamSink 同步投递一次生成请求中的实时输出
@@ -121,7 +123,9 @@ type GenerationState struct {
 	ExistingOutline            string                       // 已有全书大纲（续写时参考）
 	OutlineStart               int                          // 大纲生成的可选参考起始章
 	OutlineEnd                 int                          // 大纲生成的可选参考结束章
-	OutlineMode                string                       // 大纲生成模式：full 或 extend
+	OutlineMode                string                       // 大纲生成模式：full、extend 或 replan_unfinished
+	ReplanPreservedOutline     string                       // 重规划时不可修改的已保护阶段文本
+	ReplanGeneratedPlan        OutlinePlan                  // 重规划时生成的候选阶段
 	Outline                    string                       // 当前章节剧情大纲 (由 Plot Agent 生成)
 	ChapterContract            ChapterContract              // 当前章节必须遵守的结构化剧情契约
 	MainlineBeat               MainlineEventBeat            // 从全书逐章大纲确定性选出的当前/下一主线节拍

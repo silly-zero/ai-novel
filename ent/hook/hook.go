@@ -81,6 +81,18 @@ func (f NovelFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.NovelMutation", m)
 }
 
+// The OutlinePhaseFunc type is an adapter to allow the use of ordinary
+// function as OutlinePhase mutator.
+type OutlinePhaseFunc func(context.Context, *ent.OutlinePhaseMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f OutlinePhaseFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.OutlinePhaseMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OutlinePhaseMutation", m)
+}
+
 // The RelationshipFunc type is an adapter to allow the use of ordinary
 // function as Relationship mutator.
 type RelationshipFunc func(context.Context, *ent.RelationshipMutation) (ent.Value, error)

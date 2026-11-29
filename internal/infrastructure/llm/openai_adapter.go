@@ -21,23 +21,25 @@ type OpenAIAdapter struct {
 }
 
 type ChatConfig struct {
-	APIKey      string
-	BaseURL     string
-	Model       string
-	MaxTokens   int
-	Temperature *float32
-	Timeout     time.Duration
+	APIKey          string
+	BaseURL         string
+	Model           string
+	MaxTokens       int
+	Temperature     *float32
+	ReasoningEffort string
+	Timeout         time.Duration
 }
 
 func NewOpenAIAdapter(ctx context.Context, config ChatConfig) (*OpenAIAdapter, error) {
 	maxTokens := config.MaxTokens
 	cm, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
-		APIKey:      config.APIKey,
-		BaseURL:     config.BaseURL,
-		Model:       config.Model,
-		MaxTokens:   &maxTokens,
-		Temperature: config.Temperature,
-		Timeout:     config.Timeout,
+		APIKey:          config.APIKey,
+		BaseURL:         config.BaseURL,
+		Model:           config.Model,
+		MaxTokens:       &maxTokens,
+		Temperature:     config.Temperature,
+		ReasoningEffort: reasoningEffortLevel(config.ReasoningEffort),
+		Timeout:         config.Timeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to init eino openai component: %w", err)
@@ -47,6 +49,19 @@ func NewOpenAIAdapter(ctx context.Context, config ChatConfig) (*OpenAIAdapter, e
 		chatModel:   cm,
 		retryPolicy: defaultRetryPolicy(),
 	}, nil
+}
+
+func reasoningEffortLevel(value string) openai.ReasoningEffortLevel {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "low":
+		return openai.ReasoningEffortLevelLow
+	case "medium":
+		return openai.ReasoningEffortLevelMedium
+	case "high":
+		return openai.ReasoningEffortLevelHigh
+	default:
+		return ""
+	}
 }
 
 func messagesFor(systemPrompt, userPrompt string) []*schema.Message {

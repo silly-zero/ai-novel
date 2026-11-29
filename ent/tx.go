@@ -24,6 +24,8 @@ type Tx struct {
 	MemoryEntry *MemoryEntryClient
 	// Novel is the client for interacting with the Novel builders.
 	Novel *NovelClient
+	// OutlinePhase is the client for interacting with the OutlinePhase builders.
+	OutlinePhase *OutlinePhaseClient
 	// Relationship is the client for interacting with the Relationship builders.
 	Relationship *RelationshipClient
 	// RelationshipStateVersion is the client for interacting with the RelationshipStateVersion builders.
@@ -169,6 +171,7 @@ func (tx *Tx) init() {
 	tx.CharacterStateVersion = NewCharacterStateVersionClient(tx.config)
 	tx.MemoryEntry = NewMemoryEntryClient(tx.config)
 	tx.Novel = NewNovelClient(tx.config)
+	tx.OutlinePhase = NewOutlinePhaseClient(tx.config)
 	tx.Relationship = NewRelationshipClient(tx.config)
 	tx.RelationshipStateVersion = NewRelationshipStateVersionClient(tx.config)
 	tx.WorldSetting = NewWorldSettingClient(tx.config)

@@ -60,11 +60,12 @@ type ReviewerConfig struct {
 }
 
 type ChatConfig struct {
-	APIKey    string        `mapstructure:"api_key"`
-	BaseURL   string        `mapstructure:"base_url"`
-	Model     string        `mapstructure:"model"`
-	MaxTokens int           `mapstructure:"max_tokens"`
-	Timeout   time.Duration `mapstructure:"-"`
+	APIKey          string        `mapstructure:"api_key"`
+	BaseURL         string        `mapstructure:"base_url"`
+	Model           string        `mapstructure:"model"`
+	MaxTokens       int           `mapstructure:"max_tokens"`
+	ReasoningEffort string        `mapstructure:"reasoning_effort"`
+	Timeout         time.Duration `mapstructure:"-"`
 }
 
 type EmbeddingConfig struct {
@@ -507,6 +508,7 @@ func validate(cfg *Config) error {
 	cfg.LLM.Chat.APIKey = strings.TrimSpace(cfg.LLM.Chat.APIKey)
 	cfg.LLM.Chat.BaseURL = strings.TrimSpace(cfg.LLM.Chat.BaseURL)
 	cfg.LLM.Chat.Model = strings.TrimSpace(cfg.LLM.Chat.Model)
+	cfg.LLM.Chat.ReasoningEffort = strings.ToLower(strings.TrimSpace(cfg.LLM.Chat.ReasoningEffort))
 	cfg.LLM.Reviewer.Model = strings.TrimSpace(cfg.LLM.Reviewer.Model)
 	cfg.LLM.Embedding.APIKey = strings.TrimSpace(cfg.LLM.Embedding.APIKey)
 	cfg.LLM.Embedding.BaseURL = strings.TrimSpace(cfg.LLM.Embedding.BaseURL)
@@ -535,6 +537,11 @@ func validate(cfg *Config) error {
 	}
 	if cfg.LLM.Chat.MaxTokens <= 0 {
 		return fmt.Errorf("llm.chat.max_tokens must be greater than zero")
+	}
+	switch cfg.LLM.Chat.ReasoningEffort {
+	case "", "low", "medium", "high":
+	default:
+		return fmt.Errorf("llm.chat.reasoning_effort must be one of low, medium, high")
 	}
 	if cfg.RAG.CandidateLimit < cfg.RAG.ResultLimit {
 		return fmt.Errorf("rag.candidate_limit must be greater than or equal to rag.result_limit")

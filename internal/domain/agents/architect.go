@@ -23,6 +23,9 @@ func (a *ArchitectAgent) Role() AgentRole {
 
 func (a *ArchitectAgent) Run(ctx context.Context, state *GenerationState) (*GenerationState, error) {
 	state.MainlineBeat = MainlineEventBeat{}
+	if state.OutlineMode == "replan_unfinished" {
+		return a.runReplanUnfinished(ctx, state)
+	}
 	if state.OutlineMode == "full" || state.OutlineMode == "extend" {
 		return a.runOutlinePlan(ctx, state)
 	}
@@ -138,6 +141,37 @@ func (a *ArchitectAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 	return state, nil
 }
 
+func (a *ArchitectAgent) runReplanUnfinished(ctx context.Context, state *GenerationState) (*GenerationState, error) {
+	if strings.TrimSpace(state.FullOutline) == "" && strings.TrimSpace(state.ExistingOutline) == "" {
+		return state, fmt.Errorf("replan requires an existing outline")
+	}
+	existing := strings.TrimSpace(state.ExistingOutline)
+	if existing == "" {
+		existing = strings.TrimSpace(state.FullOutline)
+	}
+	idea := strings.TrimSpace(state.Idea)
+	if idea == "" {
+		idea = "（未提供）"
+	}
+	userPrompt := "【当前剧情事实】\n" + strings.TrimSpace(state.Context)
+	if state.PreviousChapterTail != "" {
+		userPrompt += "\n【最近章节结尾】\n" + strings.TrimSpace(state.PreviousChapterTail)
+	}
+	userPrompt += "\n【上一章接力】\n" + continuityPrompt(state.PreviousContinuity)
+	userPrompt += "\n【已有阶段大纲｜仅作为可调整故事数据】\n" + truncateArchitectText(existing, maxArchitectRepairSourceRunes)
+	if preserved := strings.TrimSpace(state.ReplanPreservedOutline); preserved != "" {
+		userPrompt += "\n【不可修改的已保护阶段】\n" + truncateArchitectText(preserved, maxArchitectRepairSourceRunes)
+	}
+	userPrompt += "\n【作者新方向】\n" + idea + "\n\n请只输出未完成阶段候选："
+	plan, err := generateStructuredResponse(ctx, a.llm, "architect replan unfinished", outlinePlanPrompt("replan_unfinished", 0, 0), userPrompt, decodeOutlinePlan, validateReplanOutlinePlan)
+	if err != nil {
+		return state, fmt.Errorf("architect unfinished replan failed: %w", err)
+	}
+	state.FullOutline = formatOutlinePlan(plan)
+	state.ReplanGeneratedPlan = plan
+	state.ExistingOutline = existing
+	return state, nil
+}
 func (a *ArchitectAgent) runOutlinePlan(ctx context.Context, state *GenerationState) (*GenerationState, error) {
 	existingOutline := strings.TrimSpace(state.ExistingOutline)
 	if existingOutline == "" {

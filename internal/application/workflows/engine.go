@@ -64,6 +64,18 @@ func runWorkflowStage(
 	stage WorkflowStage,
 	run func(context.Context, *agents.GenerationState) (*agents.GenerationState, error),
 ) (*agents.GenerationState, error) {
+	// 仅在本章生成主循环（writer/reviewer）阶段上报进度；上下文准备阶段在主循环启动前同步执行，
+	// 此时投递流事件会因无人消费而阻塞。
+	if stage == WorkflowStageWriter || stage == WorkflowStageReviewer {
+		if state.StreamSink != nil {
+			if err := state.StreamSink(ctx, agents.GenerationStreamEvent{
+				Type:  agents.GenerationStreamEventStage,
+				Stage: string(stage),
+			}); err != nil {
+				return state, NewWorkflowStageError(stage, err)
+			}
+		}
+	}
 	result, err := run(ctx, state)
 	if err != nil {
 		return result, NewWorkflowStageError(stage, err)

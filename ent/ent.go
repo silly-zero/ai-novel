@@ -18,6 +18,7 @@ import (
 	"github.com/ai-novel/studio/ent/characterstateversion"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 	"github.com/ai-novel/studio/ent/relationship"
 	"github.com/ai-novel/studio/ent/relationshipstateversion"
 	"github.com/ai-novel/studio/ent/worldsetting"
@@ -88,6 +89,7 @@ func checkColumn(t, c string) error {
 			characterstateversion.Table:    characterstateversion.ValidColumn,
 			memoryentry.Table:              memoryentry.ValidColumn,
 			novel.Table:                    novel.ValidColumn,
+			outlinephase.Table:             outlinephase.ValidColumn,
 			relationship.Table:             relationship.ValidColumn,
 			relationshipstateversion.Table: relationshipstateversion.ValidColumn,
 			worldsetting.Table:             worldsetting.ValidColumn,

@@ -11,6 +11,7 @@ import (
 	"github.com/ai-novel/studio/ent/characterstateversion"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 	"github.com/ai-novel/studio/ent/relationship"
 	"github.com/ai-novel/studio/ent/relationshipstateversion"
 	"github.com/ai-novel/studio/ent/schema"
@@ -150,6 +151,54 @@ func init() {
 	novel.DefaultUpdatedAt = novelDescUpdatedAt.Default.(func() time.Time)
 	// novel.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
 	novel.UpdateDefaultUpdatedAt = novelDescUpdatedAt.UpdateDefault.(func() time.Time)
+	outlinephaseFields := schema.OutlinePhase{}.Fields()
+	_ = outlinephaseFields
+	// outlinephaseDescPhaseKey is the schema descriptor for phase_key field.
+	outlinephaseDescPhaseKey := outlinephaseFields[0].Descriptor()
+	// outlinephase.PhaseKeyValidator is a validator for the "phase_key" field. It is called by the builders before save.
+	outlinephase.PhaseKeyValidator = outlinephaseDescPhaseKey.Validators[0].(func(string) error)
+	// outlinephaseDescOrdinal is the schema descriptor for ordinal field.
+	outlinephaseDescOrdinal := outlinephaseFields[1].Descriptor()
+	// outlinephase.OrdinalValidator is a validator for the "ordinal" field. It is called by the builders before save.
+	outlinephase.OrdinalValidator = outlinephaseDescOrdinal.Validators[0].(func(int) error)
+	// outlinephaseDescTitle is the schema descriptor for title field.
+	outlinephaseDescTitle := outlinephaseFields[2].Descriptor()
+	// outlinephase.TitleValidator is a validator for the "title" field. It is called by the builders before save.
+	outlinephase.TitleValidator = outlinephaseDescTitle.Validators[0].(func(string) error)
+	// outlinephaseDescGoal is the schema descriptor for goal field.
+	outlinephaseDescGoal := outlinephaseFields[3].Descriptor()
+	// outlinephase.GoalValidator is a validator for the "goal" field. It is called by the builders before save.
+	outlinephase.GoalValidator = outlinephaseDescGoal.Validators[0].(func(string) error)
+	// outlinephaseDescCausalHook is the schema descriptor for causal_hook field.
+	outlinephaseDescCausalHook := outlinephaseFields[5].Descriptor()
+	// outlinephase.CausalHookValidator is a validator for the "causal_hook" field. It is called by the builders before save.
+	outlinephase.CausalHookValidator = outlinephaseDescCausalHook.Validators[0].(func(string) error)
+	// outlinephaseDescEndState is the schema descriptor for end_state field.
+	outlinephaseDescEndState := outlinephaseFields[6].Descriptor()
+	// outlinephase.EndStateValidator is a validator for the "end_state" field. It is called by the builders before save.
+	outlinephase.EndStateValidator = outlinephaseDescEndState.Validators[0].(func(string) error)
+	// outlinephaseDescStatus is the schema descriptor for status field.
+	outlinephaseDescStatus := outlinephaseFields[7].Descriptor()
+	// outlinephase.DefaultStatus holds the default value on creation for the status field.
+	outlinephase.DefaultStatus = outlinephaseDescStatus.Default.(string)
+	// outlinephase.StatusValidator is a validator for the "status" field. It is called by the builders before save.
+	outlinephase.StatusValidator = outlinephaseDescStatus.Validators[0].(func(string) error)
+	// outlinephaseDescVersion is the schema descriptor for version field.
+	outlinephaseDescVersion := outlinephaseFields[10].Descriptor()
+	// outlinephase.DefaultVersion holds the default value on creation for the version field.
+	outlinephase.DefaultVersion = outlinephaseDescVersion.Default.(int)
+	// outlinephase.VersionValidator is a validator for the "version" field. It is called by the builders before save.
+	outlinephase.VersionValidator = outlinephaseDescVersion.Validators[0].(func(int) error)
+	// outlinephaseDescCreatedAt is the schema descriptor for created_at field.
+	outlinephaseDescCreatedAt := outlinephaseFields[11].Descriptor()
+	// outlinephase.DefaultCreatedAt holds the default value on creation for the created_at field.
+	outlinephase.DefaultCreatedAt = outlinephaseDescCreatedAt.Default.(func() time.Time)
+	// outlinephaseDescUpdatedAt is the schema descriptor for updated_at field.
+	outlinephaseDescUpdatedAt := outlinephaseFields[12].Descriptor()
+	// outlinephase.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	outlinephase.DefaultUpdatedAt = outlinephaseDescUpdatedAt.Default.(func() time.Time)
+	// outlinephase.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	outlinephase.UpdateDefaultUpdatedAt = outlinephaseDescUpdatedAt.UpdateDefault.(func() time.Time)
 	relationshipFields := schema.Relationship{}.Fields()
 	_ = relationshipFields
 	// relationshipDescStateVersioned is the schema descriptor for state_versioned field.

@@ -13,6 +13,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/ai-novel/studio/ent/chapter"
 	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 )
 
 // NovelCreate is the builder for creating a Novel entity.
@@ -132,6 +133,21 @@ func (_c *NovelCreate) AddChapters(v ...*Chapter) *NovelCreate {
 		ids[i] = v[i].ID
 	}
 	return _c.AddChapterIDs(ids...)
+}
+
+// AddOutlinePhaseIDs adds the "outline_phases" edge to the OutlinePhase entity by IDs.
+func (_c *NovelCreate) AddOutlinePhaseIDs(ids ...int) *NovelCreate {
+	_c.mutation.AddOutlinePhaseIDs(ids...)
+	return _c
+}
+
+// AddOutlinePhases adds the "outline_phases" edges to the OutlinePhase entity.
+func (_c *NovelCreate) AddOutlinePhases(v ...*OutlinePhase) *NovelCreate {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _c.AddOutlinePhaseIDs(ids...)
 }
 
 // Mutation returns the NovelMutation object of the builder.
@@ -265,6 +281,22 @@ func (_c *NovelCreate) createSpec() (*Novel, *sqlgraph.CreateSpec) {
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(chapter.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.OutlinePhasesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   novel.OutlinePhasesTable,
+			Columns: []string{novel.OutlinePhasesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outlinephase.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

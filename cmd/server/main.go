@@ -36,11 +36,12 @@ func main() {
 
 func openAIChatConfig(config config.ChatConfig) llm.ChatConfig {
 	return llm.ChatConfig{
-		APIKey:    config.APIKey,
-		BaseURL:   config.BaseURL,
-		Model:     config.Model,
-		MaxTokens: config.MaxTokens,
-		Timeout:   config.Timeout,
+		APIKey:          config.APIKey,
+		BaseURL:         config.BaseURL,
+		Model:           config.Model,
+		MaxTokens:       config.MaxTokens,
+		ReasoningEffort: config.ReasoningEffort,
+		Timeout:         config.Timeout,
 	}
 }
 

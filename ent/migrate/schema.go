@@ -188,6 +188,50 @@ var (
 		Columns:    NovelsColumns,
 		PrimaryKey: []*schema.Column{NovelsColumns[0]},
 	}
+	// OutlinePhasesColumns holds the columns for the "outline_phases" table.
+	OutlinePhasesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "phase_key", Type: field.TypeString},
+		{Name: "ordinal", Type: field.TypeInt},
+		{Name: "title", Type: field.TypeString},
+		{Name: "goal", Type: field.TypeString, Size: 2147483647},
+		{Name: "events", Type: field.TypeJSON, Nullable: true},
+		{Name: "causal_hook", Type: field.TypeString, Size: 2147483647},
+		{Name: "end_state", Type: field.TypeString, Size: 2147483647},
+		{Name: "status", Type: field.TypeString, Default: "planned"},
+		{Name: "chapter_start", Type: field.TypeInt, Nullable: true},
+		{Name: "chapter_end", Type: field.TypeInt, Nullable: true},
+		{Name: "version", Type: field.TypeInt, Default: 1},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+		{Name: "novel_outline_phases", Type: field.TypeInt},
+	}
+	// OutlinePhasesTable holds the schema information for the "outline_phases" table.
+	OutlinePhasesTable = &schema.Table{
+		Name:       "outline_phases",
+		Columns:    OutlinePhasesColumns,
+		PrimaryKey: []*schema.Column{OutlinePhasesColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "outline_phases_novels_outline_phases",
+				Columns:    []*schema.Column{OutlinePhasesColumns[14]},
+				RefColumns: []*schema.Column{NovelsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "outlinephase_phase_key_novel_outline_phases",
+				Unique:  true,
+				Columns: []*schema.Column{OutlinePhasesColumns[1], OutlinePhasesColumns[14]},
+			},
+			{
+				Name:    "outlinephase_ordinal_novel_outline_phases",
+				Unique:  true,
+				Columns: []*schema.Column{OutlinePhasesColumns[2], OutlinePhasesColumns[14]},
+			},
+		},
+	}
 	// RelationshipsColumns holds the columns for the "relationships" table.
 	RelationshipsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -355,6 +399,7 @@ var (
 		CharacterStateVersionsTable,
 		MemoryEntriesTable,
 		NovelsTable,
+		OutlinePhasesTable,
 		RelationshipsTable,
 		RelationshipStateVersionsTable,
 		WorldSettingsTable,
@@ -367,6 +412,7 @@ func init() {
 	ChapterDerivedTasksTable.ForeignKeys[0].RefTable = ChaptersTable
 	CharacterStateVersionsTable.ForeignKeys[0].RefTable = ChaptersTable
 	CharacterStateVersionsTable.ForeignKeys[1].RefTable = CharactersTable
+	OutlinePhasesTable.ForeignKeys[0].RefTable = NovelsTable
 	RelationshipsTable.ForeignKeys[0].RefTable = CharactersTable
 	RelationshipsTable.ForeignKeys[1].RefTable = CharactersTable
 	RelationshipStateVersionsTable.ForeignKeys[0].RefTable = ChaptersTable

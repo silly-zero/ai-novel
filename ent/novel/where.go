@@ -558,6 +558,29 @@ func HasChaptersWith(preds ...predicate.Chapter) predicate.Novel {
 	})
 }
 
+// HasOutlinePhases applies the HasEdge predicate on the "outline_phases" edge.
+func HasOutlinePhases() predicate.Novel {
+	return predicate.Novel(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, OutlinePhasesTable, OutlinePhasesColumn),
+		)
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasOutlinePhasesWith applies the HasEdge predicate on the "outline_phases" edge with a given conditions (other predicates).
+func HasOutlinePhasesWith(preds ...predicate.OutlinePhase) predicate.Novel {
+	return predicate.Novel(func(s *sql.Selector) {
+		step := newOutlinePhasesStep()
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
+}
+
 // And groups predicates with the AND operator between them.
 func And(predicates ...predicate.Novel) predicate.Novel {
 	return predicate.Novel(sql.AndPredicates(predicates...))

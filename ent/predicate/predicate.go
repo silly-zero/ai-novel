@@ -24,6 +24,9 @@ type MemoryEntry func(*sql.Selector)
 // Novel is the predicate function for novel builders.
 type Novel func(*sql.Selector)
 
+// OutlinePhase is the predicate function for outlinephase builders.
+type OutlinePhase func(*sql.Selector)
+
 // Relationship is the predicate function for relationship builders.
 type Relationship func(*sql.Selector)
 

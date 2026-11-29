@@ -17,6 +17,7 @@ import (
 	"github.com/ai-novel/studio/ent/characterstateversion"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 	"github.com/ai-novel/studio/ent/predicate"
 	"github.com/ai-novel/studio/ent/relationship"
 	"github.com/ai-novel/studio/ent/relationshipstateversion"
@@ -39,6 +40,7 @@ const (
 	TypeCharacterStateVersion    = "CharacterStateVersion"
 	TypeMemoryEntry              = "MemoryEntry"
 	TypeNovel                    = "Novel"
+	TypeOutlinePhase             = "OutlinePhase"
 	TypeRelationship             = "Relationship"
 	TypeRelationshipStateVersion = "RelationshipStateVersion"
 	TypeWorldSetting             = "WorldSetting"
@@ -5237,25 +5239,28 @@ func (m *MemoryEntryMutation) ResetEdge(name string) error {
 // NovelMutation represents an operation that mutates the Novel nodes in the graph.
 type NovelMutation struct {
 	config
-	op              Op
-	typ             string
-	id              *int
-	title           *string
-	description     *string
-	idea            *string
-	outline         *string
-	status          *string
-	tags            *[]string
-	appendtags      []string
-	created_at      *time.Time
-	updated_at      *time.Time
-	clearedFields   map[string]struct{}
-	chapters        map[int]struct{}
-	removedchapters map[int]struct{}
-	clearedchapters bool
-	done            bool
-	oldValue        func(context.Context) (*Novel, error)
-	predicates      []predicate.Novel
+	op                    Op
+	typ                   string
+	id                    *int
+	title                 *string
+	description           *string
+	idea                  *string
+	outline               *string
+	status                *string
+	tags                  *[]string
+	appendtags            []string
+	created_at            *time.Time
+	updated_at            *time.Time
+	clearedFields         map[string]struct{}
+	chapters              map[int]struct{}
+	removedchapters       map[int]struct{}
+	clearedchapters       bool
+	outline_phases        map[int]struct{}
+	removedoutline_phases map[int]struct{}
+	clearedoutline_phases bool
+	done                  bool
+	oldValue              func(context.Context) (*Novel, error)
+	predicates            []predicate.Novel
 }
 
 var _ ent.Mutation = (*NovelMutation)(nil)
@@ -5766,6 +5771,60 @@ func (m *NovelMutation) ResetChapters() {
 	m.removedchapters = nil
 }
 
+// AddOutlinePhaseIDs adds the "outline_phases" edge to the OutlinePhase entity by ids.
+func (m *NovelMutation) AddOutlinePhaseIDs(ids ...int) {
+	if m.outline_phases == nil {
+		m.outline_phases = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.outline_phases[ids[i]] = struct{}{}
+	}
+}
+
+// ClearOutlinePhases clears the "outline_phases" edge to the OutlinePhase entity.
+func (m *NovelMutation) ClearOutlinePhases() {
+	m.clearedoutline_phases = true
+}
+
+// OutlinePhasesCleared reports if the "outline_phases" edge to the OutlinePhase entity was cleared.
+func (m *NovelMutation) OutlinePhasesCleared() bool {
+	return m.clearedoutline_phases
+}
+
+// RemoveOutlinePhaseIDs removes the "outline_phases" edge to the OutlinePhase entity by IDs.
+func (m *NovelMutation) RemoveOutlinePhaseIDs(ids ...int) {
+	if m.removedoutline_phases == nil {
+		m.removedoutline_phases = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.outline_phases, ids[i])
+		m.removedoutline_phases[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedOutlinePhases returns the removed IDs of the "outline_phases" edge to the OutlinePhase entity.
+func (m *NovelMutation) RemovedOutlinePhasesIDs() (ids []int) {
+	for id := range m.removedoutline_phases {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// OutlinePhasesIDs returns the "outline_phases" edge IDs in the mutation.
+func (m *NovelMutation) OutlinePhasesIDs() (ids []int) {
+	for id := range m.outline_phases {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetOutlinePhases resets all changes to the "outline_phases" edge.
+func (m *NovelMutation) ResetOutlinePhases() {
+	m.outline_phases = nil
+	m.clearedoutline_phases = false
+	m.removedoutline_phases = nil
+}
+
 // Where appends a list predicates to the NovelMutation builder.
 func (m *NovelMutation) Where(ps ...predicate.Novel) {
 	m.predicates = append(m.predicates, ps...)
@@ -6045,9 +6104,12 @@ func (m *NovelMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *NovelMutation) AddedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.chapters != nil {
 		edges = append(edges, novel.EdgeChapters)
+	}
+	if m.outline_phases != nil {
+		edges = append(edges, novel.EdgeOutlinePhases)
 	}
 	return edges
 }
@@ -6062,15 +6124,24 @@ func (m *NovelMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case novel.EdgeOutlinePhases:
+		ids := make([]ent.Value, 0, len(m.outline_phases))
+		for id := range m.outline_phases {
+			ids = append(ids, id)
+		}
+		return ids
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *NovelMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.removedchapters != nil {
 		edges = append(edges, novel.EdgeChapters)
+	}
+	if m.removedoutline_phases != nil {
+		edges = append(edges, novel.EdgeOutlinePhases)
 	}
 	return edges
 }
@@ -6085,15 +6156,24 @@ func (m *NovelMutation) RemovedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case novel.EdgeOutlinePhases:
+		ids := make([]ent.Value, 0, len(m.removedoutline_phases))
+		for id := range m.removedoutline_phases {
+			ids = append(ids, id)
+		}
+		return ids
 	}
 	return nil
 }
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *NovelMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.clearedchapters {
 		edges = append(edges, novel.EdgeChapters)
+	}
+	if m.clearedoutline_phases {
+		edges = append(edges, novel.EdgeOutlinePhases)
 	}
 	return edges
 }
@@ -6104,6 +6184,8 @@ func (m *NovelMutation) EdgeCleared(name string) bool {
 	switch name {
 	case novel.EdgeChapters:
 		return m.clearedchapters
+	case novel.EdgeOutlinePhases:
+		return m.clearedoutline_phases
 	}
 	return false
 }
@@ -6123,8 +6205,1266 @@ func (m *NovelMutation) ResetEdge(name string) error {
 	case novel.EdgeChapters:
 		m.ResetChapters()
 		return nil
+	case novel.EdgeOutlinePhases:
+		m.ResetOutlinePhases()
+		return nil
 	}
 	return fmt.Errorf("unknown Novel edge %s", name)
+}
+
+// OutlinePhaseMutation represents an operation that mutates the OutlinePhase nodes in the graph.
+type OutlinePhaseMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int
+	phase_key        *string
+	ordinal          *int
+	addordinal       *int
+	title            *string
+	goal             *string
+	events           *[]string
+	appendevents     []string
+	causal_hook      *string
+	end_state        *string
+	status           *string
+	chapter_start    *int
+	addchapter_start *int
+	chapter_end      *int
+	addchapter_end   *int
+	version          *int
+	addversion       *int
+	created_at       *time.Time
+	updated_at       *time.Time
+	clearedFields    map[string]struct{}
+	novel            *int
+	clearednovel     bool
+	done             bool
+	oldValue         func(context.Context) (*OutlinePhase, error)
+	predicates       []predicate.OutlinePhase
+}
+
+var _ ent.Mutation = (*OutlinePhaseMutation)(nil)
+
+// outlinephaseOption allows management of the mutation configuration using functional options.
+type outlinephaseOption func(*OutlinePhaseMutation)
+
+// newOutlinePhaseMutation creates new mutation for the OutlinePhase entity.
+func newOutlinePhaseMutation(c config, op Op, opts ...outlinephaseOption) *OutlinePhaseMutation {
+	m := &OutlinePhaseMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeOutlinePhase,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withOutlinePhaseID sets the ID field of the mutation.
+func withOutlinePhaseID(id int) outlinephaseOption {
+	return func(m *OutlinePhaseMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *OutlinePhase
+		)
+		m.oldValue = func(ctx context.Context) (*OutlinePhase, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().OutlinePhase.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withOutlinePhase sets the old OutlinePhase of the mutation.
+func withOutlinePhase(node *OutlinePhase) outlinephaseOption {
+	return func(m *OutlinePhaseMutation) {
+		m.oldValue = func(context.Context) (*OutlinePhase, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m OutlinePhaseMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m OutlinePhaseMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *OutlinePhaseMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *OutlinePhaseMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().OutlinePhase.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetPhaseKey sets the "phase_key" field.
+func (m *OutlinePhaseMutation) SetPhaseKey(s string) {
+	m.phase_key = &s
+}
+
+// PhaseKey returns the value of the "phase_key" field in the mutation.
+func (m *OutlinePhaseMutation) PhaseKey() (r string, exists bool) {
+	v := m.phase_key
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPhaseKey returns the old "phase_key" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldPhaseKey(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPhaseKey is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPhaseKey requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPhaseKey: %w", err)
+	}
+	return oldValue.PhaseKey, nil
+}
+
+// ResetPhaseKey resets all changes to the "phase_key" field.
+func (m *OutlinePhaseMutation) ResetPhaseKey() {
+	m.phase_key = nil
+}
+
+// SetOrdinal sets the "ordinal" field.
+func (m *OutlinePhaseMutation) SetOrdinal(i int) {
+	m.ordinal = &i
+	m.addordinal = nil
+}
+
+// Ordinal returns the value of the "ordinal" field in the mutation.
+func (m *OutlinePhaseMutation) Ordinal() (r int, exists bool) {
+	v := m.ordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOrdinal returns the old "ordinal" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldOrdinal(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOrdinal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOrdinal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOrdinal: %w", err)
+	}
+	return oldValue.Ordinal, nil
+}
+
+// AddOrdinal adds i to the "ordinal" field.
+func (m *OutlinePhaseMutation) AddOrdinal(i int) {
+	if m.addordinal != nil {
+		*m.addordinal += i
+	} else {
+		m.addordinal = &i
+	}
+}
+
+// AddedOrdinal returns the value that was added to the "ordinal" field in this mutation.
+func (m *OutlinePhaseMutation) AddedOrdinal() (r int, exists bool) {
+	v := m.addordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOrdinal resets all changes to the "ordinal" field.
+func (m *OutlinePhaseMutation) ResetOrdinal() {
+	m.ordinal = nil
+	m.addordinal = nil
+}
+
+// SetTitle sets the "title" field.
+func (m *OutlinePhaseMutation) SetTitle(s string) {
+	m.title = &s
+}
+
+// Title returns the value of the "title" field in the mutation.
+func (m *OutlinePhaseMutation) Title() (r string, exists bool) {
+	v := m.title
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTitle returns the old "title" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldTitle(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTitle is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTitle requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTitle: %w", err)
+	}
+	return oldValue.Title, nil
+}
+
+// ResetTitle resets all changes to the "title" field.
+func (m *OutlinePhaseMutation) ResetTitle() {
+	m.title = nil
+}
+
+// SetGoal sets the "goal" field.
+func (m *OutlinePhaseMutation) SetGoal(s string) {
+	m.goal = &s
+}
+
+// Goal returns the value of the "goal" field in the mutation.
+func (m *OutlinePhaseMutation) Goal() (r string, exists bool) {
+	v := m.goal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGoal returns the old "goal" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldGoal(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGoal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGoal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGoal: %w", err)
+	}
+	return oldValue.Goal, nil
+}
+
+// ResetGoal resets all changes to the "goal" field.
+func (m *OutlinePhaseMutation) ResetGoal() {
+	m.goal = nil
+}
+
+// SetEvents sets the "events" field.
+func (m *OutlinePhaseMutation) SetEvents(s []string) {
+	m.events = &s
+	m.appendevents = nil
+}
+
+// Events returns the value of the "events" field in the mutation.
+func (m *OutlinePhaseMutation) Events() (r []string, exists bool) {
+	v := m.events
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEvents returns the old "events" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldEvents(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEvents is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEvents requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEvents: %w", err)
+	}
+	return oldValue.Events, nil
+}
+
+// AppendEvents adds s to the "events" field.
+func (m *OutlinePhaseMutation) AppendEvents(s []string) {
+	m.appendevents = append(m.appendevents, s...)
+}
+
+// AppendedEvents returns the list of values that were appended to the "events" field in this mutation.
+func (m *OutlinePhaseMutation) AppendedEvents() ([]string, bool) {
+	if len(m.appendevents) == 0 {
+		return nil, false
+	}
+	return m.appendevents, true
+}
+
+// ClearEvents clears the value of the "events" field.
+func (m *OutlinePhaseMutation) ClearEvents() {
+	m.events = nil
+	m.appendevents = nil
+	m.clearedFields[outlinephase.FieldEvents] = struct{}{}
+}
+
+// EventsCleared returns if the "events" field was cleared in this mutation.
+func (m *OutlinePhaseMutation) EventsCleared() bool {
+	_, ok := m.clearedFields[outlinephase.FieldEvents]
+	return ok
+}
+
+// ResetEvents resets all changes to the "events" field.
+func (m *OutlinePhaseMutation) ResetEvents() {
+	m.events = nil
+	m.appendevents = nil
+	delete(m.clearedFields, outlinephase.FieldEvents)
+}
+
+// SetCausalHook sets the "causal_hook" field.
+func (m *OutlinePhaseMutation) SetCausalHook(s string) {
+	m.causal_hook = &s
+}
+
+// CausalHook returns the value of the "causal_hook" field in the mutation.
+func (m *OutlinePhaseMutation) CausalHook() (r string, exists bool) {
+	v := m.causal_hook
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCausalHook returns the old "causal_hook" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldCausalHook(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCausalHook is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCausalHook requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCausalHook: %w", err)
+	}
+	return oldValue.CausalHook, nil
+}
+
+// ResetCausalHook resets all changes to the "causal_hook" field.
+func (m *OutlinePhaseMutation) ResetCausalHook() {
+	m.causal_hook = nil
+}
+
+// SetEndState sets the "end_state" field.
+func (m *OutlinePhaseMutation) SetEndState(s string) {
+	m.end_state = &s
+}
+
+// EndState returns the value of the "end_state" field in the mutation.
+func (m *OutlinePhaseMutation) EndState() (r string, exists bool) {
+	v := m.end_state
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEndState returns the old "end_state" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldEndState(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEndState is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEndState requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEndState: %w", err)
+	}
+	return oldValue.EndState, nil
+}
+
+// ResetEndState resets all changes to the "end_state" field.
+func (m *OutlinePhaseMutation) ResetEndState() {
+	m.end_state = nil
+}
+
+// SetStatus sets the "status" field.
+func (m *OutlinePhaseMutation) SetStatus(s string) {
+	m.status = &s
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *OutlinePhaseMutation) Status() (r string, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *OutlinePhaseMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetChapterStart sets the "chapter_start" field.
+func (m *OutlinePhaseMutation) SetChapterStart(i int) {
+	m.chapter_start = &i
+	m.addchapter_start = nil
+}
+
+// ChapterStart returns the value of the "chapter_start" field in the mutation.
+func (m *OutlinePhaseMutation) ChapterStart() (r int, exists bool) {
+	v := m.chapter_start
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldChapterStart returns the old "chapter_start" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldChapterStart(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldChapterStart is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldChapterStart requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldChapterStart: %w", err)
+	}
+	return oldValue.ChapterStart, nil
+}
+
+// AddChapterStart adds i to the "chapter_start" field.
+func (m *OutlinePhaseMutation) AddChapterStart(i int) {
+	if m.addchapter_start != nil {
+		*m.addchapter_start += i
+	} else {
+		m.addchapter_start = &i
+	}
+}
+
+// AddedChapterStart returns the value that was added to the "chapter_start" field in this mutation.
+func (m *OutlinePhaseMutation) AddedChapterStart() (r int, exists bool) {
+	v := m.addchapter_start
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearChapterStart clears the value of the "chapter_start" field.
+func (m *OutlinePhaseMutation) ClearChapterStart() {
+	m.chapter_start = nil
+	m.addchapter_start = nil
+	m.clearedFields[outlinephase.FieldChapterStart] = struct{}{}
+}
+
+// ChapterStartCleared returns if the "chapter_start" field was cleared in this mutation.
+func (m *OutlinePhaseMutation) ChapterStartCleared() bool {
+	_, ok := m.clearedFields[outlinephase.FieldChapterStart]
+	return ok
+}
+
+// ResetChapterStart resets all changes to the "chapter_start" field.
+func (m *OutlinePhaseMutation) ResetChapterStart() {
+	m.chapter_start = nil
+	m.addchapter_start = nil
+	delete(m.clearedFields, outlinephase.FieldChapterStart)
+}
+
+// SetChapterEnd sets the "chapter_end" field.
+func (m *OutlinePhaseMutation) SetChapterEnd(i int) {
+	m.chapter_end = &i
+	m.addchapter_end = nil
+}
+
+// ChapterEnd returns the value of the "chapter_end" field in the mutation.
+func (m *OutlinePhaseMutation) ChapterEnd() (r int, exists bool) {
+	v := m.chapter_end
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldChapterEnd returns the old "chapter_end" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldChapterEnd(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldChapterEnd is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldChapterEnd requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldChapterEnd: %w", err)
+	}
+	return oldValue.ChapterEnd, nil
+}
+
+// AddChapterEnd adds i to the "chapter_end" field.
+func (m *OutlinePhaseMutation) AddChapterEnd(i int) {
+	if m.addchapter_end != nil {
+		*m.addchapter_end += i
+	} else {
+		m.addchapter_end = &i
+	}
+}
+
+// AddedChapterEnd returns the value that was added to the "chapter_end" field in this mutation.
+func (m *OutlinePhaseMutation) AddedChapterEnd() (r int, exists bool) {
+	v := m.addchapter_end
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearChapterEnd clears the value of the "chapter_end" field.
+func (m *OutlinePhaseMutation) ClearChapterEnd() {
+	m.chapter_end = nil
+	m.addchapter_end = nil
+	m.clearedFields[outlinephase.FieldChapterEnd] = struct{}{}
+}
+
+// ChapterEndCleared returns if the "chapter_end" field was cleared in this mutation.
+func (m *OutlinePhaseMutation) ChapterEndCleared() bool {
+	_, ok := m.clearedFields[outlinephase.FieldChapterEnd]
+	return ok
+}
+
+// ResetChapterEnd resets all changes to the "chapter_end" field.
+func (m *OutlinePhaseMutation) ResetChapterEnd() {
+	m.chapter_end = nil
+	m.addchapter_end = nil
+	delete(m.clearedFields, outlinephase.FieldChapterEnd)
+}
+
+// SetVersion sets the "version" field.
+func (m *OutlinePhaseMutation) SetVersion(i int) {
+	m.version = &i
+	m.addversion = nil
+}
+
+// Version returns the value of the "version" field in the mutation.
+func (m *OutlinePhaseMutation) Version() (r int, exists bool) {
+	v := m.version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVersion returns the old "version" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldVersion(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVersion: %w", err)
+	}
+	return oldValue.Version, nil
+}
+
+// AddVersion adds i to the "version" field.
+func (m *OutlinePhaseMutation) AddVersion(i int) {
+	if m.addversion != nil {
+		*m.addversion += i
+	} else {
+		m.addversion = &i
+	}
+}
+
+// AddedVersion returns the value that was added to the "version" field in this mutation.
+func (m *OutlinePhaseMutation) AddedVersion() (r int, exists bool) {
+	v := m.addversion
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetVersion resets all changes to the "version" field.
+func (m *OutlinePhaseMutation) ResetVersion() {
+	m.version = nil
+	m.addversion = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *OutlinePhaseMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *OutlinePhaseMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *OutlinePhaseMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *OutlinePhaseMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *OutlinePhaseMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the OutlinePhase entity.
+// If the OutlinePhase object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutlinePhaseMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *OutlinePhaseMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// SetNovelID sets the "novel" edge to the Novel entity by id.
+func (m *OutlinePhaseMutation) SetNovelID(id int) {
+	m.novel = &id
+}
+
+// ClearNovel clears the "novel" edge to the Novel entity.
+func (m *OutlinePhaseMutation) ClearNovel() {
+	m.clearednovel = true
+}
+
+// NovelCleared reports if the "novel" edge to the Novel entity was cleared.
+func (m *OutlinePhaseMutation) NovelCleared() bool {
+	return m.clearednovel
+}
+
+// NovelID returns the "novel" edge ID in the mutation.
+func (m *OutlinePhaseMutation) NovelID() (id int, exists bool) {
+	if m.novel != nil {
+		return *m.novel, true
+	}
+	return
+}
+
+// NovelIDs returns the "novel" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// NovelID instead. It exists only for internal usage by the builders.
+func (m *OutlinePhaseMutation) NovelIDs() (ids []int) {
+	if id := m.novel; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetNovel resets all changes to the "novel" edge.
+func (m *OutlinePhaseMutation) ResetNovel() {
+	m.novel = nil
+	m.clearednovel = false
+}
+
+// Where appends a list predicates to the OutlinePhaseMutation builder.
+func (m *OutlinePhaseMutation) Where(ps ...predicate.OutlinePhase) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the OutlinePhaseMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *OutlinePhaseMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.OutlinePhase, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *OutlinePhaseMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *OutlinePhaseMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (OutlinePhase).
+func (m *OutlinePhaseMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *OutlinePhaseMutation) Fields() []string {
+	fields := make([]string, 0, 13)
+	if m.phase_key != nil {
+		fields = append(fields, outlinephase.FieldPhaseKey)
+	}
+	if m.ordinal != nil {
+		fields = append(fields, outlinephase.FieldOrdinal)
+	}
+	if m.title != nil {
+		fields = append(fields, outlinephase.FieldTitle)
+	}
+	if m.goal != nil {
+		fields = append(fields, outlinephase.FieldGoal)
+	}
+	if m.events != nil {
+		fields = append(fields, outlinephase.FieldEvents)
+	}
+	if m.causal_hook != nil {
+		fields = append(fields, outlinephase.FieldCausalHook)
+	}
+	if m.end_state != nil {
+		fields = append(fields, outlinephase.FieldEndState)
+	}
+	if m.status != nil {
+		fields = append(fields, outlinephase.FieldStatus)
+	}
+	if m.chapter_start != nil {
+		fields = append(fields, outlinephase.FieldChapterStart)
+	}
+	if m.chapter_end != nil {
+		fields = append(fields, outlinephase.FieldChapterEnd)
+	}
+	if m.version != nil {
+		fields = append(fields, outlinephase.FieldVersion)
+	}
+	if m.created_at != nil {
+		fields = append(fields, outlinephase.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, outlinephase.FieldUpdatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *OutlinePhaseMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case outlinephase.FieldPhaseKey:
+		return m.PhaseKey()
+	case outlinephase.FieldOrdinal:
+		return m.Ordinal()
+	case outlinephase.FieldTitle:
+		return m.Title()
+	case outlinephase.FieldGoal:
+		return m.Goal()
+	case outlinephase.FieldEvents:
+		return m.Events()
+	case outlinephase.FieldCausalHook:
+		return m.CausalHook()
+	case outlinephase.FieldEndState:
+		return m.EndState()
+	case outlinephase.FieldStatus:
+		return m.Status()
+	case outlinephase.FieldChapterStart:
+		return m.ChapterStart()
+	case outlinephase.FieldChapterEnd:
+		return m.ChapterEnd()
+	case outlinephase.FieldVersion:
+		return m.Version()
+	case outlinephase.FieldCreatedAt:
+		return m.CreatedAt()
+	case outlinephase.FieldUpdatedAt:
+		return m.UpdatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *OutlinePhaseMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case outlinephase.FieldPhaseKey:
+		return m.OldPhaseKey(ctx)
+	case outlinephase.FieldOrdinal:
+		return m.OldOrdinal(ctx)
+	case outlinephase.FieldTitle:
+		return m.OldTitle(ctx)
+	case outlinephase.FieldGoal:
+		return m.OldGoal(ctx)
+	case outlinephase.FieldEvents:
+		return m.OldEvents(ctx)
+	case outlinephase.FieldCausalHook:
+		return m.OldCausalHook(ctx)
+	case outlinephase.FieldEndState:
+		return m.OldEndState(ctx)
+	case outlinephase.FieldStatus:
+		return m.OldStatus(ctx)
+	case outlinephase.FieldChapterStart:
+		return m.OldChapterStart(ctx)
+	case outlinephase.FieldChapterEnd:
+		return m.OldChapterEnd(ctx)
+	case outlinephase.FieldVersion:
+		return m.OldVersion(ctx)
+	case outlinephase.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case outlinephase.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown OutlinePhase field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *OutlinePhaseMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case outlinephase.FieldPhaseKey:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPhaseKey(v)
+		return nil
+	case outlinephase.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOrdinal(v)
+		return nil
+	case outlinephase.FieldTitle:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTitle(v)
+		return nil
+	case outlinephase.FieldGoal:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGoal(v)
+		return nil
+	case outlinephase.FieldEvents:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEvents(v)
+		return nil
+	case outlinephase.FieldCausalHook:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCausalHook(v)
+		return nil
+	case outlinephase.FieldEndState:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEndState(v)
+		return nil
+	case outlinephase.FieldStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case outlinephase.FieldChapterStart:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetChapterStart(v)
+		return nil
+	case outlinephase.FieldChapterEnd:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetChapterEnd(v)
+		return nil
+	case outlinephase.FieldVersion:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVersion(v)
+		return nil
+	case outlinephase.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case outlinephase.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown OutlinePhase field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *OutlinePhaseMutation) AddedFields() []string {
+	var fields []string
+	if m.addordinal != nil {
+		fields = append(fields, outlinephase.FieldOrdinal)
+	}
+	if m.addchapter_start != nil {
+		fields = append(fields, outlinephase.FieldChapterStart)
+	}
+	if m.addchapter_end != nil {
+		fields = append(fields, outlinephase.FieldChapterEnd)
+	}
+	if m.addversion != nil {
+		fields = append(fields, outlinephase.FieldVersion)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *OutlinePhaseMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case outlinephase.FieldOrdinal:
+		return m.AddedOrdinal()
+	case outlinephase.FieldChapterStart:
+		return m.AddedChapterStart()
+	case outlinephase.FieldChapterEnd:
+		return m.AddedChapterEnd()
+	case outlinephase.FieldVersion:
+		return m.AddedVersion()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *OutlinePhaseMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case outlinephase.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOrdinal(v)
+		return nil
+	case outlinephase.FieldChapterStart:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddChapterStart(v)
+		return nil
+	case outlinephase.FieldChapterEnd:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddChapterEnd(v)
+		return nil
+	case outlinephase.FieldVersion:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddVersion(v)
+		return nil
+	}
+	return fmt.Errorf("unknown OutlinePhase numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *OutlinePhaseMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(outlinephase.FieldEvents) {
+		fields = append(fields, outlinephase.FieldEvents)
+	}
+	if m.FieldCleared(outlinephase.FieldChapterStart) {
+		fields = append(fields, outlinephase.FieldChapterStart)
+	}
+	if m.FieldCleared(outlinephase.FieldChapterEnd) {
+		fields = append(fields, outlinephase.FieldChapterEnd)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *OutlinePhaseMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *OutlinePhaseMutation) ClearField(name string) error {
+	switch name {
+	case outlinephase.FieldEvents:
+		m.ClearEvents()
+		return nil
+	case outlinephase.FieldChapterStart:
+		m.ClearChapterStart()
+		return nil
+	case outlinephase.FieldChapterEnd:
+		m.ClearChapterEnd()
+		return nil
+	}
+	return fmt.Errorf("unknown OutlinePhase nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *OutlinePhaseMutation) ResetField(name string) error {
+	switch name {
+	case outlinephase.FieldPhaseKey:
+		m.ResetPhaseKey()
+		return nil
+	case outlinephase.FieldOrdinal:
+		m.ResetOrdinal()
+		return nil
+	case outlinephase.FieldTitle:
+		m.ResetTitle()
+		return nil
+	case outlinephase.FieldGoal:
+		m.ResetGoal()
+		return nil
+	case outlinephase.FieldEvents:
+		m.ResetEvents()
+		return nil
+	case outlinephase.FieldCausalHook:
+		m.ResetCausalHook()
+		return nil
+	case outlinephase.FieldEndState:
+		m.ResetEndState()
+		return nil
+	case outlinephase.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case outlinephase.FieldChapterStart:
+		m.ResetChapterStart()
+		return nil
+	case outlinephase.FieldChapterEnd:
+		m.ResetChapterEnd()
+		return nil
+	case outlinephase.FieldVersion:
+		m.ResetVersion()
+		return nil
+	case outlinephase.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case outlinephase.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown OutlinePhase field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *OutlinePhaseMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.novel != nil {
+		edges = append(edges, outlinephase.EdgeNovel)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *OutlinePhaseMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case outlinephase.EdgeNovel:
+		if id := m.novel; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *OutlinePhaseMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *OutlinePhaseMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *OutlinePhaseMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearednovel {
+		edges = append(edges, outlinephase.EdgeNovel)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *OutlinePhaseMutation) EdgeCleared(name string) bool {
+	switch name {
+	case outlinephase.EdgeNovel:
+		return m.clearednovel
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *OutlinePhaseMutation) ClearEdge(name string) error {
+	switch name {
+	case outlinephase.EdgeNovel:
+		m.ClearNovel()
+		return nil
+	}
+	return fmt.Errorf("unknown OutlinePhase unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *OutlinePhaseMutation) ResetEdge(name string) error {
+	switch name {
+	case outlinephase.EdgeNovel:
+		m.ResetNovel()
+		return nil
+	}
+	return fmt.Errorf("unknown OutlinePhase edge %s", name)
 }
 
 // RelationshipMutation represents an operation that mutates the Relationship nodes in the graph.

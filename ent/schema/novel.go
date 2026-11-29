@@ -31,5 +31,6 @@ func (Novel) Fields() []ent.Field {
 func (Novel) Edges() []ent.Edge {
 	return []ent.Edge{
 		edge.To("chapters", Chapter.Type),
+		edge.To("outline_phases", OutlinePhase.Type),
 	}
 }

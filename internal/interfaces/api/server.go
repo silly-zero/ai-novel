@@ -24,6 +24,7 @@ import (
 	"github.com/ai-novel/studio/ent/characterstateversion"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 	"github.com/ai-novel/studio/ent/predicate"
 	"github.com/ai-novel/studio/ent/relationship"
 	"github.com/ai-novel/studio/ent/relationshipstateversion"
@@ -1673,6 +1674,9 @@ func newServerWithConfig(engine generationEngine, db *ent.Client, cfg ServerConf
 	s.router.Put("/api/v1/novels/{id}", s.HandleUpdateNovel)
 	s.router.Delete("/api/v1/novels/{id}", s.HandleDeleteNovel)
 	s.router.Get("/api/v1/novels/{id}/chapters", s.HandleListChapters)
+	s.router.Get("/api/v1/novels/{id}/outline", s.HandleGetOutline)
+	s.router.Post("/api/v1/novels/{id}/outline/phases", s.HandleCreateOutlinePhase)
+	s.router.Patch("/api/v1/novels/{id}/outline/phases/{phase_id}", s.HandlePatchOutlinePhase)
 	s.router.Post("/api/v1/novels/{id}/chapters", s.HandleCreateChapter)
 	s.router.Get("/api/v1/chapters/{id}", s.HandleGetChapter)
 	s.router.Put("/api/v1/chapters/{id}", s.HandleUpdateChapter)
@@ -1850,7 +1854,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 			w.Header().Add("Vary", "Origin")
 			if _, allowed := s.corsOrigins[origin]; allowed {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept")
 			} else {
 				http.Error(w, "origin not allowed", http.StatusForbidden)
@@ -2125,6 +2129,9 @@ func deleteNovelWithIntegrity(ctx context.Context, client *ent.Client, novelID i
 	if _, err := txClient.WorldSetting.Delete().Where(worldsetting.NovelID(novelKey)).Exec(ctx); err != nil {
 		return err
 	}
+	if _, err := txClient.OutlinePhase.Delete().Where(outlinephase.HasNovelWith(novel.ID(novelID))).Exec(ctx); err != nil {
+		return err
+	}
 	if _, err := txClient.MemoryEntry.Delete().Where(memoryentry.NovelID(novelKey)).Exec(ctx); err != nil {
 		return err
 	}
@@ -2136,59 +2143,6 @@ func deleteNovelWithIntegrity(ctx context.Context, client *ent.Client, novelID i
 	}
 	committed = true
 	return nil
-}
-
-func (s *Server) HandleUpdateNovel(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-
-	if s.db == nil {
-		http.Error(w, "database not configured", http.StatusInternalServerError)
-		return
-	}
-
-	id, parseErr := parseIntParam(chi.URLParam(r, "id"))
-	if parseErr != nil {
-		http.Error(w, parseErr.Error(), http.StatusBadRequest)
-		return
-	}
-
-	var req UpdateNovelRequest
-	if err := decodeStrictJSONObjectWithLimit(w, r, &req, []string{"idea", "outline"}, 5<<20); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	upd := s.db.Novel.UpdateOneID(id)
-	if req.Idea != nil {
-		upd.SetIdea(strings.TrimSpace(*req.Idea))
-	}
-	if req.Outline != nil {
-		upd.SetOutline(strings.TrimSpace(*req.Outline))
-	}
-
-	row, saveErr := upd.Save(r.Context())
-	if saveErr != nil {
-		if ent.IsNotFound(saveErr) {
-			http.Error(w, "novel not found", http.StatusNotFound)
-			return
-		}
-		http.Error(w, saveErr.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	item := NovelDetail{
-		ID:          fmt.Sprintf("%d", row.ID),
-		Title:       row.Title,
-		Description: row.Description,
-		Idea:        row.Idea,
-		Outline:     row.Outline,
-		Status:      row.Status,
-		Tags:        row.Tags,
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
-	}
-
-	_ = json.NewEncoder(w).Encode(map[string]any{"item": item})
 }
 
 func (s *Server) HandleListChapters(w http.ResponseWriter, r *http.Request) {
@@ -3309,7 +3263,8 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 	streamChan := make(chan agents.GenerationStreamEvent)
 	streamSink := func(streamCtx context.Context, event agents.GenerationStreamEvent) error {
 		if event.Type != agents.GenerationStreamEventToken &&
-			event.Type != agents.GenerationStreamEventRetry {
+			event.Type != agents.GenerationStreamEventRetry &&
+			event.Type != agents.GenerationStreamEventStage {
 			cancelGeneration(errGenerationProtocol)
 			return errGenerationProtocol
 		}
@@ -3504,6 +3459,10 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 				sendErr = sse.send("token", map[string]string{
 					"token": streamEvent.Token,
 				})
+			case agents.GenerationStreamEventStage:
+				sendErr = sse.send("stage", map[string]string{
+					"stage": streamEvent.Stage,
+				})
 			default:
 				protocolFailed = true
 				streamEvents = nil
@@ -3554,8 +3513,8 @@ func decodePreviewContextRequest(w http.ResponseWriter, r *http.Request) (Previe
 	if req.ChapterIndex != nil && *req.ChapterIndex <= 0 {
 		return req, errors.New("chapter_index must be a positive integer")
 	}
-	if req.OutlineMode != "" && req.OutlineMode != "full" && req.OutlineMode != "extend" {
-		return req, errors.New("outline_mode must be full or extend")
+	if req.OutlineMode != "" && req.OutlineMode != "full" && req.OutlineMode != "extend" && req.OutlineMode != "replan_unfinished" {
+		return req, errors.New("outline_mode is invalid")
 	}
 	if (req.OutlineStart == nil) != (req.OutlineEnd == nil) {
 		return req, errors.New("outline_start and outline_end must be provided together")
@@ -3684,7 +3643,11 @@ func (s *Server) HandlePreviewContext(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if outline == "" && idea == "" && existingOutline == "" {
+	if req.OutlineMode == "replan_unfinished" && outline == "" && existingOutline == "" {
+		http.Error(w, "replan_unfinished requires an existing outline", http.StatusBadRequest)
+		return
+	}
+	if req.OutlineMode != "replan_unfinished" && outline == "" && idea == "" && existingOutline == "" {
 		http.Error(w, "Missing outline and idea (no saved outline found)", http.StatusBadRequest)
 		return
 	}
@@ -3696,6 +3659,7 @@ func (s *Server) HandlePreviewContext(w http.ResponseWriter, r *http.Request) {
 	defer s.modelCapacity.release()
 	previousContinuity := agents.ContinuityPacket{}
 	previousChapterTail := ""
+	var preservedPhases []*ent.OutlinePhase
 	if s.db != nil && chapterIndex > 1 {
 		loadCtx, loadCancel := context.WithTimeout(ctx, 5*time.Second)
 		previous, qErr := s.db.Chapter.Query().Where(
@@ -3716,8 +3680,19 @@ func (s *Server) HandlePreviewContext(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	state := &agents.GenerationState{NovelID: novelID, ChapterIndex: chapterIndex, FullOutline: outline, Idea: idea, EditorNotes: editorNotes, ManualContext: manualContext, ExistingOutline: existingOutline, OutlineStart: outlineStart, OutlineEnd: outlineEnd, OutlineMode: req.OutlineMode, PreviousContinuity: previousContinuity, PreviousChapterTail: previousChapterTail}
+	if req.OutlineMode == "replan_unfinished" && s.db != nil {
+		preservedPhases, phaseErr := s.db.OutlinePhase.Query().Where(
+			outlinephase.HasNovelWith(novel.ID(*req.NovelID)),
+			outlinephase.StatusEQ("frozen"),
+		).Order(outlinephase.ByOrdinal()).All(ctx)
+		if phaseErr != nil {
+			http.Error(w, "failed to load protected outline phases", http.StatusInternalServerError)
+			return
+		}
+		state.ReplanPreservedOutline = renderOutlinePhaseRows(preservedPhases)
+	}
 	prepare := s.engine.PrepareContext
-	if req.OutlineMode == "full" || req.OutlineMode == "extend" {
+	if req.OutlineMode == "full" || req.OutlineMode == "extend" || req.OutlineMode == "replan_unfinished" {
 		prepare = s.engine.PrepareOutline
 	}
 	responseController := http.NewResponseController(w)
@@ -3743,5 +3718,24 @@ func (s *Server) HandlePreviewContext(w http.ResponseWriter, r *http.Request) {
 	restoreWriteDeadline()
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"novel_id": res.NovelID, "chapter_index": res.ChapterIndex, "full_outline": res.FullOutline, "outline": res.Outline, "scene_card": res.SceneCard, "context": res.Context, "editor_notes": res.EditorNotes, "manual_context": res.ManualContext})
+	response := map[string]interface{}{
+		"novel_id":       res.NovelID,
+		"chapter_index":  res.ChapterIndex,
+		"full_outline":   res.FullOutline,
+		"outline":        res.Outline,
+		"scene_card":     res.SceneCard,
+		"context":        res.Context,
+		"editor_notes":   res.EditorNotes,
+		"manual_context": res.ManualContext,
+	}
+	if req.OutlineMode == "replan_unfinished" {
+		response["preserved_outline"] = state.ReplanPreservedOutline
+		response["generated_outline"] = res.FullOutline
+		response["preserved_phases"] = outlinePhaseViewsFromRows(preservedPhases)
+		response["generated_phases"] = outlinePhaseViewsFromAgent(res.ReplanGeneratedPlan)
+		if preserved := strings.TrimSpace(state.ReplanPreservedOutline); preserved != "" {
+			response["full_outline"] = preserved + "\n\n" + strings.TrimSpace(res.FullOutline)
+		}
+	}
+	_ = json.NewEncoder(w).Encode(response)
 }

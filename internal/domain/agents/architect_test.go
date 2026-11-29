@@ -8,6 +8,24 @@ import (
 	"testing"
 )
 
+func TestArchitectReplansUnfinishedFromCurrentFacts(t *testing.T) {
+	llm := &queuedStructuredLLM{responses: []string{`{"phases":[{"id":"phase_new","title":"秘境探索","goal":"确认秘境规则","events":["观察环境","发现规则"],"causal_hook":"规则指向传承","end_state":"找到探索方向"}]}`}}
+	state := &GenerationState{
+		Idea:                "进入秘境后寻找修炼机会",
+		FullOutline:         "阶段1｜旧计划\n阶段目标：旧目标\n事件链：\n1. 回到宿舍\n2. 重新觉醒\n因果牵引：旧牵引\n阶段终点：旧终点",
+		OutlineMode:         "replan_unfinished",
+		Context:             "主角已经穿过入口，站在隐秘副本空间内。",
+		PreviousChapterTail: "苏醒迈入黑色漩涡，进入未知空间。",
+	}
+	got, err := NewArchitectAgent(llm).Run(context.Background(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.FullOutline, "阶段1｜秘境探索") || !strings.Contains(llm.users[0], "已经穿过入口") || !strings.Contains(llm.systems[0], "只输出后续候选阶段") {
+		t.Fatalf("state=%#v system=%s user=%s", got, llm.systems[0], llm.users[0])
+	}
+}
+
 func TestArchitectGeneratesPhasePlanWithoutChapterList(t *testing.T) {
 	llm := &queuedStructuredLLM{responses: []string{`{"phases":[{"id":"phase_1","title":"起点","goal":"主角发现异常","events":["抵达现场","发现线索"],"causal_hook":"线索指向旧案","end_state":"决定继续调查"},{"id":"phase_2","title":"调查","goal":"主角确认线索","events":["追查来源","遭遇阻拦"],"causal_hook":"阻拦暴露幕后势力","end_state":"锁定下一地点"},{"id":"phase_3","title":"转折","goal":"主角进入新危机","events":["抵达入口","发现陷阱"],"causal_hook":"陷阱引出真相","end_state":"带着线索撤离"}]}`}}
 	state := &GenerationState{Idea: "调查身世", OutlineMode: "full", ChapterIndex: 1}

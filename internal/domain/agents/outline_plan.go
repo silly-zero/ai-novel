@@ -41,7 +41,15 @@ func decodeOutlinePlan(candidate []byte) (OutlinePlan, error) {
 }
 
 func validateOutlinePlan(plan *OutlinePlan) error {
-	if plan == nil || len(plan.Phases) < minOutlinePlanPhases || len(plan.Phases) > maxOutlinePlanPhases {
+	return validateOutlinePlanWithBounds(plan, minOutlinePlanPhases, maxOutlinePlanPhases)
+}
+
+func validateReplanOutlinePlan(plan *OutlinePlan) error {
+	return validateOutlinePlanWithBounds(plan, 1, 6)
+}
+
+func validateOutlinePlanWithBounds(plan *OutlinePlan, minimum, maximum int) error {
+	if plan == nil || len(plan.Phases) < minimum || len(plan.Phases) > maximum {
 		return errors.New("outline phase count is invalid")
 	}
 	seenIDs := make(map[string]struct{}, len(plan.Phases))
@@ -108,6 +116,14 @@ func formatOutlinePlanStartingAt(plan OutlinePlan, firstIndex int) string {
 
 func outlinePlanPrompt(mode string, start, end int) string {
 	var builder strings.Builder
+	if mode == "replan_unfinished" {
+		builder.WriteString(`你是一位资深小说架构师。请根据已有阶段大纲和当前已经写出的剧情事实，重新规划未完成阶段之后的故事路线。
+只输出后续候选阶段，不要重写或重复已冻结阶段。候选阶段必须从当前剧情现场自然继续，允许改变旧计划中的地点、事件顺序和发展方向；不要为了服从旧章节范围强行回退剧情。
+请输出唯一的 JSON 对象：{"phases":[...]}。
+每个阶段必须包含：id、title、goal、events、causal_hook、end_state；events 按因果顺序写 2-6 个具体推进事件。
+阶段数量必须为 1-6 个。不要输出 Markdown、解释或 JSON 以外的文字。`)
+		return builder.String()
+	}
 	builder.WriteString(`你是一位资深小说架构师。请根据小说想法和已有大纲，规划可跨越多个章节的情节阶段。
 不要按“每章一件事”设计，也不要输出逐章列表。请输出唯一的 JSON 对象：{"phases":[...]}。
 每个阶段必须包含：id、title、goal、events、causal_hook、end_state；events 按因果顺序写 2-6 个具体推进事件。

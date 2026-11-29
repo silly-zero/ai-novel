@@ -44,9 +44,11 @@ type Novel struct {
 type NovelEdges struct {
 	// Chapters holds the value of the chapters edge.
 	Chapters []*Chapter `json:"chapters,omitempty"`
+	// OutlinePhases holds the value of the outline_phases edge.
+	OutlinePhases []*OutlinePhase `json:"outline_phases,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [1]bool
+	loadedTypes [2]bool
 }
 
 // ChaptersOrErr returns the Chapters value or an error if the edge
@@ -56,6 +58,15 @@ func (e NovelEdges) ChaptersOrErr() ([]*Chapter, error) {
 		return e.Chapters, nil
 	}
 	return nil, &NotLoadedError{edge: "chapters"}
+}
+
+// OutlinePhasesOrErr returns the OutlinePhases value or an error if the edge
+// was not loaded in eager-loading.
+func (e NovelEdges) OutlinePhasesOrErr() ([]*OutlinePhase, error) {
+	if e.loadedTypes[1] {
+		return e.OutlinePhases, nil
+	}
+	return nil, &NotLoadedError{edge: "outline_phases"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -158,6 +169,11 @@ func (_m *Novel) Value(name string) (ent.Value, error) {
 // QueryChapters queries the "chapters" edge of the Novel entity.
 func (_m *Novel) QueryChapters() *ChapterQuery {
 	return NewNovelClient(_m.config).QueryChapters(_m)
+}
+
+// QueryOutlinePhases queries the "outline_phases" edge of the Novel entity.
+func (_m *Novel) QueryOutlinePhases() *OutlinePhaseQuery {
+	return NewNovelClient(_m.config).QueryOutlinePhases(_m)
 }
 
 // Update returns a builder for updating this Novel.

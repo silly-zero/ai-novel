@@ -21,6 +21,7 @@ import (
 	"github.com/ai-novel/studio/ent/characterstateversion"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 	"github.com/ai-novel/studio/ent/relationship"
 	"github.com/ai-novel/studio/ent/relationshipstateversion"
 	"github.com/ai-novel/studio/ent/worldsetting"
@@ -44,6 +45,8 @@ type Client struct {
 	MemoryEntry *MemoryEntryClient
 	// Novel is the client for interacting with the Novel builders.
 	Novel *NovelClient
+	// OutlinePhase is the client for interacting with the OutlinePhase builders.
+	OutlinePhase *OutlinePhaseClient
 	// Relationship is the client for interacting with the Relationship builders.
 	Relationship *RelationshipClient
 	// RelationshipStateVersion is the client for interacting with the RelationshipStateVersion builders.
@@ -69,6 +72,7 @@ func (c *Client) init() {
 	c.CharacterStateVersion = NewCharacterStateVersionClient(c.config)
 	c.MemoryEntry = NewMemoryEntryClient(c.config)
 	c.Novel = NewNovelClient(c.config)
+	c.OutlinePhase = NewOutlinePhaseClient(c.config)
 	c.Relationship = NewRelationshipClient(c.config)
 	c.RelationshipStateVersion = NewRelationshipStateVersionClient(c.config)
 	c.WorldSetting = NewWorldSettingClient(c.config)
@@ -171,6 +175,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		CharacterStateVersion:    NewCharacterStateVersionClient(cfg),
 		MemoryEntry:              NewMemoryEntryClient(cfg),
 		Novel:                    NewNovelClient(cfg),
+		OutlinePhase:             NewOutlinePhaseClient(cfg),
 		Relationship:             NewRelationshipClient(cfg),
 		RelationshipStateVersion: NewRelationshipStateVersionClient(cfg),
 		WorldSetting:             NewWorldSettingClient(cfg),
@@ -200,6 +205,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		CharacterStateVersion:    NewCharacterStateVersionClient(cfg),
 		MemoryEntry:              NewMemoryEntryClient(cfg),
 		Novel:                    NewNovelClient(cfg),
+		OutlinePhase:             NewOutlinePhaseClient(cfg),
 		Relationship:             NewRelationshipClient(cfg),
 		RelationshipStateVersion: NewRelationshipStateVersionClient(cfg),
 		WorldSetting:             NewWorldSettingClient(cfg),
@@ -234,8 +240,8 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.Chapter, c.ChapterDerivedTask, c.Character, c.CharacterStateVersion,
-		c.MemoryEntry, c.Novel, c.Relationship, c.RelationshipStateVersion,
-		c.WorldSetting, c.WorldStateVersion,
+		c.MemoryEntry, c.Novel, c.OutlinePhase, c.Relationship,
+		c.RelationshipStateVersion, c.WorldSetting, c.WorldStateVersion,
 	} {
 		n.Use(hooks...)
 	}
@@ -246,8 +252,8 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.Chapter, c.ChapterDerivedTask, c.Character, c.CharacterStateVersion,
-		c.MemoryEntry, c.Novel, c.Relationship, c.RelationshipStateVersion,
-		c.WorldSetting, c.WorldStateVersion,
+		c.MemoryEntry, c.Novel, c.OutlinePhase, c.Relationship,
+		c.RelationshipStateVersion, c.WorldSetting, c.WorldStateVersion,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -268,6 +274,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.MemoryEntry.mutate(ctx, m)
 	case *NovelMutation:
 		return c.Novel.mutate(ctx, m)
+	case *OutlinePhaseMutation:
+		return c.OutlinePhase.mutate(ctx, m)
 	case *RelationshipMutation:
 		return c.Relationship.mutate(ctx, m)
 	case *RelationshipStateVersionMutation:
@@ -1262,6 +1270,22 @@ func (c *NovelClient) QueryChapters(_m *Novel) *ChapterQuery {
 	return query
 }
 
+// QueryOutlinePhases queries the outline_phases edge of a Novel.
+func (c *NovelClient) QueryOutlinePhases(_m *Novel) *OutlinePhaseQuery {
+	query := (&OutlinePhaseClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(novel.Table, novel.FieldID, id),
+			sqlgraph.To(outlinephase.Table, outlinephase.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, novel.OutlinePhasesTable, novel.OutlinePhasesColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
 // Hooks returns the client hooks.
 func (c *NovelClient) Hooks() []Hook {
 	return c.hooks.Novel
@@ -1284,6 +1308,155 @@ func (c *NovelClient) mutate(ctx context.Context, m *NovelMutation) (Value, erro
 		return (&NovelDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown Novel mutation op: %q", m.Op())
+	}
+}
+
+// OutlinePhaseClient is a client for the OutlinePhase schema.
+type OutlinePhaseClient struct {
+	config
+}
+
+// NewOutlinePhaseClient returns a client for the OutlinePhase from the given config.
+func NewOutlinePhaseClient(c config) *OutlinePhaseClient {
+	return &OutlinePhaseClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `outlinephase.Hooks(f(g(h())))`.
+func (c *OutlinePhaseClient) Use(hooks ...Hook) {
+	c.hooks.OutlinePhase = append(c.hooks.OutlinePhase, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `outlinephase.Intercept(f(g(h())))`.
+func (c *OutlinePhaseClient) Intercept(interceptors ...Interceptor) {
+	c.inters.OutlinePhase = append(c.inters.OutlinePhase, interceptors...)
+}
+
+// Create returns a builder for creating a OutlinePhase entity.
+func (c *OutlinePhaseClient) Create() *OutlinePhaseCreate {
+	mutation := newOutlinePhaseMutation(c.config, OpCreate)
+	return &OutlinePhaseCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of OutlinePhase entities.
+func (c *OutlinePhaseClient) CreateBulk(builders ...*OutlinePhaseCreate) *OutlinePhaseCreateBulk {
+	return &OutlinePhaseCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *OutlinePhaseClient) MapCreateBulk(slice any, setFunc func(*OutlinePhaseCreate, int)) *OutlinePhaseCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &OutlinePhaseCreateBulk{err: fmt.Errorf("calling to OutlinePhaseClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*OutlinePhaseCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &OutlinePhaseCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for OutlinePhase.
+func (c *OutlinePhaseClient) Update() *OutlinePhaseUpdate {
+	mutation := newOutlinePhaseMutation(c.config, OpUpdate)
+	return &OutlinePhaseUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *OutlinePhaseClient) UpdateOne(_m *OutlinePhase) *OutlinePhaseUpdateOne {
+	mutation := newOutlinePhaseMutation(c.config, OpUpdateOne, withOutlinePhase(_m))
+	return &OutlinePhaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *OutlinePhaseClient) UpdateOneID(id int) *OutlinePhaseUpdateOne {
+	mutation := newOutlinePhaseMutation(c.config, OpUpdateOne, withOutlinePhaseID(id))
+	return &OutlinePhaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for OutlinePhase.
+func (c *OutlinePhaseClient) Delete() *OutlinePhaseDelete {
+	mutation := newOutlinePhaseMutation(c.config, OpDelete)
+	return &OutlinePhaseDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *OutlinePhaseClient) DeleteOne(_m *OutlinePhase) *OutlinePhaseDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *OutlinePhaseClient) DeleteOneID(id int) *OutlinePhaseDeleteOne {
+	builder := c.Delete().Where(outlinephase.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &OutlinePhaseDeleteOne{builder}
+}
+
+// Query returns a query builder for OutlinePhase.
+func (c *OutlinePhaseClient) Query() *OutlinePhaseQuery {
+	return &OutlinePhaseQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeOutlinePhase},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a OutlinePhase entity by its id.
+func (c *OutlinePhaseClient) Get(ctx context.Context, id int) (*OutlinePhase, error) {
+	return c.Query().Where(outlinephase.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *OutlinePhaseClient) GetX(ctx context.Context, id int) *OutlinePhase {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryNovel queries the novel edge of a OutlinePhase.
+func (c *OutlinePhaseClient) QueryNovel(_m *OutlinePhase) *NovelQuery {
+	query := (&NovelClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(outlinephase.Table, outlinephase.FieldID, id),
+			sqlgraph.To(novel.Table, novel.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, outlinephase.NovelTable, outlinephase.NovelColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *OutlinePhaseClient) Hooks() []Hook {
+	return c.hooks.OutlinePhase
+}
+
+// Interceptors returns the client interceptors.
+func (c *OutlinePhaseClient) Interceptors() []Interceptor {
+	return c.inters.OutlinePhase
+}
+
+func (c *OutlinePhaseClient) mutate(ctx context.Context, m *OutlinePhaseMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&OutlinePhaseCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&OutlinePhaseUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&OutlinePhaseUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&OutlinePhaseDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown OutlinePhase mutation op: %q", m.Op())
 	}
 }
 
@@ -1951,12 +2124,12 @@ func (c *WorldStateVersionClient) mutate(ctx context.Context, m *WorldStateVersi
 type (
 	hooks struct {
 		Chapter, ChapterDerivedTask, Character, CharacterStateVersion, MemoryEntry,
-		Novel, Relationship, RelationshipStateVersion, WorldSetting,
+		Novel, OutlinePhase, Relationship, RelationshipStateVersion, WorldSetting,
 		WorldStateVersion []ent.Hook
 	}
 	inters struct {
 		Chapter, ChapterDerivedTask, Character, CharacterStateVersion, MemoryEntry,
-		Novel, Relationship, RelationshipStateVersion, WorldSetting,
+		Novel, OutlinePhase, Relationship, RelationshipStateVersion, WorldSetting,
 		WorldStateVersion []ent.Interceptor
 	}
 )

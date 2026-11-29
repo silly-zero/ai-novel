@@ -197,6 +197,11 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 						cancel(err)
 						return
 					}
+				} else if event.Type == agents.GenerationStreamEventStage {
+					if err := sse.send("stage", map[string]string{"stage": event.Stage}); err != nil {
+						cancel(err)
+						return
+					}
 				}
 			case result := <-segmentResultChan:
 				finalState = result.state

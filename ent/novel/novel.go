@@ -32,6 +32,8 @@ const (
 	FieldUpdatedAt = "updated_at"
 	// EdgeChapters holds the string denoting the chapters edge name in mutations.
 	EdgeChapters = "chapters"
+	// EdgeOutlinePhases holds the string denoting the outline_phases edge name in mutations.
+	EdgeOutlinePhases = "outline_phases"
 	// Table holds the table name of the novel in the database.
 	Table = "novels"
 	// ChaptersTable is the table that holds the chapters relation/edge.
@@ -41,6 +43,13 @@ const (
 	ChaptersInverseTable = "chapters"
 	// ChaptersColumn is the table column denoting the chapters relation/edge.
 	ChaptersColumn = "novel_chapters"
+	// OutlinePhasesTable is the table that holds the outline_phases relation/edge.
+	OutlinePhasesTable = "outline_phases"
+	// OutlinePhasesInverseTable is the table name for the OutlinePhase entity.
+	// It exists in this package in order to avoid circular dependency with the "outlinephase" package.
+	OutlinePhasesInverseTable = "outline_phases"
+	// OutlinePhasesColumn is the table column denoting the outline_phases relation/edge.
+	OutlinePhasesColumn = "novel_outline_phases"
 )
 
 // Columns holds all SQL columns for novel fields.
@@ -133,10 +142,31 @@ func ByChapters(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newChaptersStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
 }
+
+// ByOutlinePhasesCount orders the results by outline_phases count.
+func ByOutlinePhasesCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newOutlinePhasesStep(), opts...)
+	}
+}
+
+// ByOutlinePhases orders the results by outline_phases terms.
+func ByOutlinePhases(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newOutlinePhasesStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
 func newChaptersStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(ChaptersInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.O2M, false, ChaptersTable, ChaptersColumn),
+	)
+}
+func newOutlinePhasesStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(OutlinePhasesInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.O2M, false, OutlinePhasesTable, OutlinePhasesColumn),
 	)
 }

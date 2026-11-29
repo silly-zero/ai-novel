@@ -14,6 +14,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/ai-novel/studio/ent/chapter"
 	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 	"github.com/ai-novel/studio/ent/predicate"
 )
 
@@ -171,6 +172,21 @@ func (_u *NovelUpdate) AddChapters(v ...*Chapter) *NovelUpdate {
 	return _u.AddChapterIDs(ids...)
 }
 
+// AddOutlinePhaseIDs adds the "outline_phases" edge to the OutlinePhase entity by IDs.
+func (_u *NovelUpdate) AddOutlinePhaseIDs(ids ...int) *NovelUpdate {
+	_u.mutation.AddOutlinePhaseIDs(ids...)
+	return _u
+}
+
+// AddOutlinePhases adds the "outline_phases" edges to the OutlinePhase entity.
+func (_u *NovelUpdate) AddOutlinePhases(v ...*OutlinePhase) *NovelUpdate {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddOutlinePhaseIDs(ids...)
+}
+
 // Mutation returns the NovelMutation object of the builder.
 func (_u *NovelUpdate) Mutation() *NovelMutation {
 	return _u.mutation
@@ -195,6 +211,27 @@ func (_u *NovelUpdate) RemoveChapters(v ...*Chapter) *NovelUpdate {
 		ids[i] = v[i].ID
 	}
 	return _u.RemoveChapterIDs(ids...)
+}
+
+// ClearOutlinePhases clears all "outline_phases" edges to the OutlinePhase entity.
+func (_u *NovelUpdate) ClearOutlinePhases() *NovelUpdate {
+	_u.mutation.ClearOutlinePhases()
+	return _u
+}
+
+// RemoveOutlinePhaseIDs removes the "outline_phases" edge to OutlinePhase entities by IDs.
+func (_u *NovelUpdate) RemoveOutlinePhaseIDs(ids ...int) *NovelUpdate {
+	_u.mutation.RemoveOutlinePhaseIDs(ids...)
+	return _u
+}
+
+// RemoveOutlinePhases removes "outline_phases" edges to OutlinePhase entities.
+func (_u *NovelUpdate) RemoveOutlinePhases(v ...*OutlinePhase) *NovelUpdate {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveOutlinePhaseIDs(ids...)
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -321,6 +358,51 @@ func (_u *NovelUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(chapter.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.OutlinePhasesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   novel.OutlinePhasesTable,
+			Columns: []string{novel.OutlinePhasesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outlinephase.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedOutlinePhasesIDs(); len(nodes) > 0 && !_u.mutation.OutlinePhasesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   novel.OutlinePhasesTable,
+			Columns: []string{novel.OutlinePhasesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outlinephase.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.OutlinePhasesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   novel.OutlinePhasesTable,
+			Columns: []string{novel.OutlinePhasesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outlinephase.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {
@@ -489,6 +571,21 @@ func (_u *NovelUpdateOne) AddChapters(v ...*Chapter) *NovelUpdateOne {
 	return _u.AddChapterIDs(ids...)
 }
 
+// AddOutlinePhaseIDs adds the "outline_phases" edge to the OutlinePhase entity by IDs.
+func (_u *NovelUpdateOne) AddOutlinePhaseIDs(ids ...int) *NovelUpdateOne {
+	_u.mutation.AddOutlinePhaseIDs(ids...)
+	return _u
+}
+
+// AddOutlinePhases adds the "outline_phases" edges to the OutlinePhase entity.
+func (_u *NovelUpdateOne) AddOutlinePhases(v ...*OutlinePhase) *NovelUpdateOne {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddOutlinePhaseIDs(ids...)
+}
+
 // Mutation returns the NovelMutation object of the builder.
 func (_u *NovelUpdateOne) Mutation() *NovelMutation {
 	return _u.mutation
@@ -513,6 +610,27 @@ func (_u *NovelUpdateOne) RemoveChapters(v ...*Chapter) *NovelUpdateOne {
 		ids[i] = v[i].ID
 	}
 	return _u.RemoveChapterIDs(ids...)
+}
+
+// ClearOutlinePhases clears all "outline_phases" edges to the OutlinePhase entity.
+func (_u *NovelUpdateOne) ClearOutlinePhases() *NovelUpdateOne {
+	_u.mutation.ClearOutlinePhases()
+	return _u
+}
+
+// RemoveOutlinePhaseIDs removes the "outline_phases" edge to OutlinePhase entities by IDs.
+func (_u *NovelUpdateOne) RemoveOutlinePhaseIDs(ids ...int) *NovelUpdateOne {
+	_u.mutation.RemoveOutlinePhaseIDs(ids...)
+	return _u
+}
+
+// RemoveOutlinePhases removes "outline_phases" edges to OutlinePhase entities.
+func (_u *NovelUpdateOne) RemoveOutlinePhases(v ...*OutlinePhase) *NovelUpdateOne {
+	ids := make([]int, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveOutlinePhaseIDs(ids...)
 }
 
 // Where appends a list predicates to the NovelUpdate builder.
@@ -669,6 +787,51 @@ func (_u *NovelUpdateOne) sqlSave(ctx context.Context) (_node *Novel, err error)
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(chapter.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.OutlinePhasesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   novel.OutlinePhasesTable,
+			Columns: []string{novel.OutlinePhasesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outlinephase.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedOutlinePhasesIDs(); len(nodes) > 0 && !_u.mutation.OutlinePhasesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   novel.OutlinePhasesTable,
+			Columns: []string{novel.OutlinePhasesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outlinephase.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.OutlinePhasesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   novel.OutlinePhasesTable,
+			Columns: []string{novel.OutlinePhasesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outlinephase.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

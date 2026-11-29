@@ -14,17 +14,19 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/ai-novel/studio/ent/chapter"
 	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 	"github.com/ai-novel/studio/ent/predicate"
 )
 
 // NovelQuery is the builder for querying Novel entities.
 type NovelQuery struct {
 	config
-	ctx          *QueryContext
-	order        []novel.OrderOption
-	inters       []Interceptor
-	predicates   []predicate.Novel
-	withChapters *ChapterQuery
+	ctx               *QueryContext
+	order             []novel.OrderOption
+	inters            []Interceptor
+	predicates        []predicate.Novel
+	withChapters      *ChapterQuery
+	withOutlinePhases *OutlinePhaseQuery
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
 	path func(context.Context) (*sql.Selector, error)
@@ -76,6 +78,28 @@ func (_q *NovelQuery) QueryChapters() *ChapterQuery {
 			sqlgraph.From(novel.Table, novel.FieldID, selector),
 			sqlgraph.To(chapter.Table, chapter.FieldID),
 			sqlgraph.Edge(sqlgraph.O2M, false, novel.ChaptersTable, novel.ChaptersColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryOutlinePhases chains the current query on the "outline_phases" edge.
+func (_q *NovelQuery) QueryOutlinePhases() *OutlinePhaseQuery {
+	query := (&OutlinePhaseClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(novel.Table, novel.FieldID, selector),
+			sqlgraph.To(outlinephase.Table, outlinephase.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, novel.OutlinePhasesTable, novel.OutlinePhasesColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
@@ -270,12 +294,13 @@ func (_q *NovelQuery) Clone() *NovelQuery {
 		return nil
 	}
 	return &NovelQuery{
-		config:       _q.config,
-		ctx:          _q.ctx.Clone(),
-		order:        append([]novel.OrderOption{}, _q.order...),
-		inters:       append([]Interceptor{}, _q.inters...),
-		predicates:   append([]predicate.Novel{}, _q.predicates...),
-		withChapters: _q.withChapters.Clone(),
+		config:            _q.config,
+		ctx:               _q.ctx.Clone(),
+		order:             append([]novel.OrderOption{}, _q.order...),
+		inters:            append([]Interceptor{}, _q.inters...),
+		predicates:        append([]predicate.Novel{}, _q.predicates...),
+		withChapters:      _q.withChapters.Clone(),
+		withOutlinePhases: _q.withOutlinePhases.Clone(),
 		// clone intermediate query.
 		sql:  _q.sql.Clone(),
 		path: _q.path,
@@ -290,6 +315,17 @@ func (_q *NovelQuery) WithChapters(opts ...func(*ChapterQuery)) *NovelQuery {
 		opt(query)
 	}
 	_q.withChapters = query
+	return _q
+}
+
+// WithOutlinePhases tells the query-builder to eager-load the nodes that are connected to
+// the "outline_phases" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *NovelQuery) WithOutlinePhases(opts ...func(*OutlinePhaseQuery)) *NovelQuery {
+	query := (&OutlinePhaseClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withOutlinePhases = query
 	return _q
 }
 
@@ -371,8 +407,9 @@ func (_q *NovelQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Novel,
 	var (
 		nodes       = []*Novel{}
 		_spec       = _q.querySpec()
-		loadedTypes = [1]bool{
+		loadedTypes = [2]bool{
 			_q.withChapters != nil,
+			_q.withOutlinePhases != nil,
 		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
@@ -397,6 +434,13 @@ func (_q *NovelQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Novel,
 		if err := _q.loadChapters(ctx, query, nodes,
 			func(n *Novel) { n.Edges.Chapters = []*Chapter{} },
 			func(n *Novel, e *Chapter) { n.Edges.Chapters = append(n.Edges.Chapters, e) }); err != nil {
+			return nil, err
+		}
+	}
+	if query := _q.withOutlinePhases; query != nil {
+		if err := _q.loadOutlinePhases(ctx, query, nodes,
+			func(n *Novel) { n.Edges.OutlinePhases = []*OutlinePhase{} },
+			func(n *Novel, e *OutlinePhase) { n.Edges.OutlinePhases = append(n.Edges.OutlinePhases, e) }); err != nil {
 			return nil, err
 		}
 	}
@@ -429,6 +473,37 @@ func (_q *NovelQuery) loadChapters(ctx context.Context, query *ChapterQuery, nod
 		node, ok := nodeids[*fk]
 		if !ok {
 			return fmt.Errorf(`unexpected referenced foreign-key "novel_chapters" returned %v for node %v`, *fk, n.ID)
+		}
+		assign(node, n)
+	}
+	return nil
+}
+func (_q *NovelQuery) loadOutlinePhases(ctx context.Context, query *OutlinePhaseQuery, nodes []*Novel, init func(*Novel), assign func(*Novel, *OutlinePhase)) error {
+	fks := make([]driver.Value, 0, len(nodes))
+	nodeids := make(map[int]*Novel)
+	for i := range nodes {
+		fks = append(fks, nodes[i].ID)
+		nodeids[nodes[i].ID] = nodes[i]
+		if init != nil {
+			init(nodes[i])
+		}
+	}
+	query.withFKs = true
+	query.Where(predicate.OutlinePhase(func(s *sql.Selector) {
+		s.Where(sql.InValues(s.C(novel.OutlinePhasesColumn), fks...))
+	}))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		fk := n.novel_outline_phases
+		if fk == nil {
+			return fmt.Errorf(`foreign-key "novel_outline_phases" is nil for node %v`, n.ID)
+		}
+		node, ok := nodeids[*fk]
+		if !ok {
+			return fmt.Errorf(`unexpected referenced foreign-key "novel_outline_phases" returned %v for node %v`, *fk, n.ID)
 		}
 		assign(node, n)
 	}
