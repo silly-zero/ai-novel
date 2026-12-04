@@ -222,7 +222,7 @@ func (r *ReviewerAgent) Run(ctx context.Context, state *GenerationState) (*Gener
 		return state, &reviewerEmptyDraftError{}
 	}
 
-	if issues := ValidateGeneratedContentForState(state); len(issues) > 0 {
+	if issues := nonLengthBlockingIssues(ValidateGeneratedContentForState(state)); len(issues) > 0 {
 		state.ContractAssessment = ChapterContractAssessment{}
 		state.ContinuityAssessment = ContinuityAssessment{}
 		state.CanonAssessment = nil

@@ -95,6 +95,7 @@ var (
 	errChapterHasSuccessor               = errors.New("chapter has a successor and cannot be moved or deleted")
 	errGenerationEarlierChapterStale     = errors.New("an earlier chapter is stale and must be regenerated first")
 	errGenerationPreviousDerivedNotReady = errors.New("previous chapter derived data is not ready")
+	errChapterTooLongToSplit             = errors.New("chapter is too long to split into chapters")
 )
 
 type generationPreviousChapterMissingError struct {
@@ -1343,6 +1344,56 @@ func continuityPacketsEqual(left, right agents.ContinuityPacket) bool {
 		}
 	}
 	return true
+}
+
+func saveSplitChapters(
+	ctx context.Context,
+	store generationChapterStore,
+	target *generationChapterTarget,
+	state *agents.GenerationState,
+	generationID string,
+	splitCount int,
+) ([]int, error) {
+	eventStore, ok := store.(eventGenerationChapterStore)
+	if !ok {
+		return nil, errors.New("chapter store does not support multi-chapter persistence")
+	}
+	if target == nil || state == nil {
+		return nil, errors.New("split chapter save requires target and state")
+	}
+	segments, splitErr := agents.SplitEventDraft(state.Draft, splitCount)
+	if splitErr != nil {
+		return nil, fmt.Errorf("%w: %v", errChapterTooLongToSplit, splitErr)
+	}
+	if len(segments) != splitCount {
+		return nil, fmt.Errorf("split chapter produced %d segments, expected %d", len(segments), splitCount)
+	}
+	targets, buildErr := buildSplitTargets(target, splitCount)
+	if buildErr != nil {
+		return nil, buildErr
+	}
+	return eventStore.SaveEvent(ctx, targets, generationID, segments)
+}
+
+func buildSplitTargets(base *generationChapterTarget, count int) ([]*generationChapterTarget, error) {
+	if base == nil {
+		return nil, errors.New("split target base is nil")
+	}
+	if count < 2 || count > 3 {
+		return nil, fmt.Errorf("split chapter count must be between 2 and 3")
+	}
+	targets := make([]*generationChapterTarget, 0, count)
+	targets = append(targets, base)
+	for index := 1; index < count; index++ {
+		targets = append(targets, &generationChapterTarget{
+			ID:             0,
+			NovelID:        base.NovelID,
+			Order:          base.Order + index,
+			NovelUpdatedAt: base.NovelUpdatedAt,
+			isNew:          true,
+		})
+	}
+	return targets, nil
 }
 
 func validateGenerationChapterSave(
@@ -2984,6 +3035,9 @@ func publicGenerationError(err error) (string, string) {
 	if errors.As(err, &contextErr) {
 		return "context_preparation_failed", "上下文准备失败，请重试"
 	}
+	if errors.Is(err, errChapterTooLongToSplit) {
+		return "chapter_too_long", "正文过长，无法自动拆章，请改用连续写作模式或缩短内容后重试"
+	}
 	if errors.Is(err, workflows.ErrReviewRetryLimit) {
 		return "review_failed", "正文审查未通过，请重试"
 	}
@@ -3367,16 +3421,23 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 		finalState, runErr := s.engine.RunChapterGeneration(ctx, prepared)
 		failedStage := "chapter_generation"
 		canSaveQualityExhausted := finalState != nil && finalState.SaveEligible && errors.Is(runErr, workflows.ErrReviewRetryLimit)
+		splitCount := 0
+		if (runErr == nil || canSaveQualityExhausted) && persist && finalState != nil {
+			splitCount = agents.LongDraftChapterCount(finalState.Draft)
+		}
 		if (runErr == nil || canSaveQualityExhausted) && persist && finalState != nil {
 			if chapterTarget.ID > 0 {
 				finalState.ChapterID = strconv.Itoa(chapterTarget.ID)
 			}
 			finalState.NovelID = novelID
 			finalState.GenerationID = generationID
-			failedStage = "continuity_extraction"
-			finalState, runErr = s.engine.ExtractContinuity(ctx, finalState)
-			if finalState != nil {
-				finalState.GenerationID = generationID
+			// 超长草稿将由保存阶段按自然边界拆成多章，各章单独派生连续性；跳过对整篇做模型连续性提取。
+			if splitCount == 0 {
+				failedStage = "continuity_extraction"
+				finalState, runErr = s.engine.ExtractContinuity(ctx, finalState)
+				if finalState != nil {
+					finalState.GenerationID = generationID
+				}
 			}
 			if runErr == nil && canSaveQualityExhausted {
 				runErr = nil
@@ -3397,27 +3458,57 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			)
 			defer cancelPostprocess()
 			saveCtx, saveCancel := context.WithTimeout(postprocessCtx, 10*time.Second)
-			chapterID, saveErr := s.chapterStore.Save(saveCtx, chapterTarget, finalState)
+			var chapterIDs []int
+			var saveErr error
+			if splitCount >= 2 {
+				chapterIDs, saveErr = saveSplitChapters(saveCtx, s.chapterStore, chapterTarget, finalState, generationID, splitCount)
+			} else {
+				var singleID int
+				singleID, saveErr = s.chapterStore.Save(saveCtx, chapterTarget, finalState)
+				if saveErr == nil {
+					chapterIDs = []int{singleID}
+				}
+			}
 			saveCancel()
 			if saveErr != nil {
 				code, message := publicGenerationError(saveErr)
 				logGenerationDiagnostic(generationID, "persistence", "error", code, saveErr)
 				result = generationResult{GenerationID: generationID, Status: generationStatusError, Message: message, ErrorCode: code}
 			} else {
-				finalState.ChapterID = strconv.Itoa(chapterID)
-				result.ChapterID = strconv.Itoa(chapterID)
+				ids := make([]string, len(chapterIDs))
+				for index, chapterID := range chapterIDs {
+					ids[index] = strconv.Itoa(chapterID)
+				}
+				finalState.ChapterID = ids[0]
+				result.ChapterID = ids[0]
 				result.Persisted = true
-				publishErr := s.engine.PublishChapterGenerated(postprocessCtx, finalState)
-				statusCtx, statusCancel := context.WithTimeout(s.lifecycleCtx, 10*time.Second)
-				derivedErr := s.finalizeDerivedAfterPublish(
-					statusCtx,
-					chapterID,
-					generationID,
-					publishErr,
-				)
-				statusCancel()
-				if derivedErr != nil {
-					logGenerationDiagnostic(generationID, "derived_processing", "error", "derived_processing_failed", derivedErr)
+				if len(ids) > 1 {
+					result.ChapterIDs = ids
+					result.Message = fmt.Sprintf("因篇幅较长已自动拆为 %d 章", len(ids))
+				}
+				for _, chapterID := range chapterIDs {
+					chapterState := finalState
+					if len(chapterIDs) > 1 {
+						chapterState = &agents.GenerationState{
+							GenerationID:               generationID,
+							NovelID:                    novelID,
+							ChapterID:                  strconv.Itoa(chapterID),
+							Draft:                      finalState.Draft,
+							ContinuityExtractionFailed: true,
+						}
+					}
+					publishErr := s.engine.PublishChapterGenerated(postprocessCtx, chapterState)
+					statusCtx, statusCancel := context.WithTimeout(s.lifecycleCtx, 10*time.Second)
+					derivedErr := s.finalizeDerivedAfterPublish(
+						statusCtx,
+						chapterID,
+						generationID,
+						publishErr,
+					)
+					statusCancel()
+					if derivedErr != nil {
+						logGenerationDiagnostic(generationID, "derived_processing", "error", "derived_processing_failed", derivedErr)
+					}
 				}
 			}
 		}

@@ -151,6 +151,19 @@ func HasContinuousRestartSignals(content string) bool {
 	}
 	return matches >= 3
 }
+// nonLengthBlockingIssues 过滤掉“字数超标”问题：超长由自动拆章处理，不触发删减重写；
+// 字数不足、重复、编码等其它问题仍照常阻断。
+func nonLengthBlockingIssues(issues []GeneratedContentIssue) []GeneratedContentIssue {
+	filtered := make([]GeneratedContentIssue, 0, len(issues))
+	for _, issue := range issues {
+		if issue.Code == "content_too_long" {
+			continue
+		}
+		filtered = append(filtered, issue)
+	}
+	return filtered
+}
+
 func HasBlockingGeneratedContentIssues(content string) bool {
 	for _, issue := range ValidateGeneratedContent(content) {
 		switch issue.Code {

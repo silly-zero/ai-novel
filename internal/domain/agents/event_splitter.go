@@ -12,8 +12,7 @@ const (
 	maxEventChapterRunes    = 4000
 )
 
-func SplitEventDraft(draft string, chapterCount int) ([]string, error) {
-	if chapterCount < 2 || chapterCount > 3 {
+func SplitEventDraft(draft string, chapterCount int) ([]string, error) {	if chapterCount < 2 || chapterCount > 3 {
 		return nil, fmt.Errorf("event chapter count must be between 2 and 3")
 	}
 	text := strings.TrimSpace(draft)
@@ -62,6 +61,28 @@ func SplitEventDraft(draft string, chapterCount int) ([]string, error) {
 	}
 	chapters = append(chapters, last)
 	return chapters, nil
+}
+
+// maxGeneratedContentRunes 为单章正文上限（与 content_validation 一致）。
+// LongDraftChapterCount 估算超长草稿应拆成多少章（2-3 段）；未超长返回 0。
+func LongDraftChapterCount(draft string) int {
+	runes := len([]rune(strings.TrimSpace(draft)))
+	if runes <= maxGeneratedContentRunes {
+		return 0
+	}
+	// 以拆章器单章上限 maxEventChapterRunes 估算段数，保证每段不超上限。
+	count := (runes + maxEventChapterRunes - 1) / maxEventChapterRunes
+	// 下限：段数不能多到每段低于 minEventChapterRunes。
+	if maxCount := runes / minEventChapterRunes; maxCount < count {
+		count = maxCount
+	}
+	if count < 2 {
+		count = 2
+	}
+	if count > 3 {
+		count = 3
+	}
+	return count
 }
 
 func eventDraftBoundaries(runes []rune) []int {
