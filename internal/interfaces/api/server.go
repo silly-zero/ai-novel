@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect/sql"
-	"entgo.io/ent/dialect/sql/sqljson"
 	"github.com/ai-novel/studio/ent"
 	"github.com/ai-novel/studio/ent/chapter"
 	"github.com/ai-novel/studio/ent/chapterderivedtask"
@@ -25,7 +24,6 @@ import (
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
 	"github.com/ai-novel/studio/ent/outlinephase"
-	"github.com/ai-novel/studio/ent/predicate"
 	"github.com/ai-novel/studio/ent/relationship"
 	"github.com/ai-novel/studio/ent/relationshipstateversion"
 	"github.com/ai-novel/studio/ent/worldsetting"
@@ -927,11 +925,45 @@ func updateChapterWithIntegrity(
 	return row.Unwrap(), nil
 }
 
+type deleteChapterOption func(*deleteChapterOptions)
+
+type deleteChapterOptions struct {
+	resequence bool
+}
+
+// WithChapterResequence 删除后把后续章节序号整体前移，并把受影响的后续章节标记为 stale。
+func WithChapterResequence() deleteChapterOption {
+	return func(options *deleteChapterOptions) {
+		options.resequence = true
+	}
+}
+
+func resequenceFollowingChapters(ctx context.Context, client *ent.Client, novelID int, deletedOrder int) error {
+	rows, err := client.Chapter.Query().Where(
+		chapter.OrderGT(deletedOrder),
+		chapter.HasNovelWith(novel.ID(novelID)),
+	).Order(ent.Asc(chapter.FieldOrder)).All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err := client.Chapter.UpdateOneID(row.ID).SetOrder(row.Order - 1).Save(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func deleteChapterWithIntegrity(
 	ctx context.Context,
 	client *ent.Client,
 	chapterID int,
+	opts ...deleteChapterOption,
 ) error {
+	options := deleteChapterOptions{}
+	for _, opt := range opts {
+		opt(&options)
+	}
 	tx, err := client.Tx(ctx)
 	if err != nil {
 		return err
@@ -962,7 +994,13 @@ func deleteChapterWithIntegrity(
 	if err != nil {
 		return err
 	}
-	if err := requireNoChapterSuccessor(ctx, txClient, novelRow.ID, row.Order); err != nil {
+	deletedOrder := row.Order
+	if options.resequence {
+		// 删除中间章时，先把后续章节整体标记为 stale（基于删除前的序号），随后再前移序号。
+		if err := markFollowingChaptersStale(ctx, txClient, novelRow.ID, deletedOrder, chapterID); err != nil {
+			return err
+		}
+	} else if err := requireNoChapterSuccessor(ctx, txClient, novelRow.ID, deletedOrder); err != nil {
 		return err
 	}
 	characterVersions, err := txClient.CharacterStateVersion.Query().
@@ -1023,6 +1061,11 @@ func deleteChapterWithIntegrity(
 	}
 	if err := txClient.Chapter.DeleteOneID(chapterID).Exec(ctx); err != nil {
 		return err
+	}
+	if options.resequence {
+		if err := resequenceFollowingChapters(ctx, txClient, novelRow.ID, deletedOrder); err != nil {
+			return err
+		}
 	}
 	for id := range characterIDs {
 		latest, latestErr := txClient.CharacterStateVersion.Query().
@@ -1188,25 +1231,10 @@ func (s *entGenerationChapterStore) Save(
 	_, err = txClient.Chapter.
 		UpdateOneID(target.ID).
 		Where(
-			chapter.TitleEQ(target.Title),
-			chapter.ContentEQ(target.Content),
-			chapter.WordCountEQ(target.WordCount),
+			// 仅以更新时间和序号判定“用户是否在生成期间改过这一章”；
+			// open_loops/派生字段等系统字段由派生流程异步维护，不参与乐观锁，
+			// 否则 stale 章重新生成等场景会误报 chapter_changed。
 			chapter.OrderEQ(target.Order),
-			chapter.StatusEQ(target.Status),
-			chapter.DerivedStatusEQ(target.DerivedStatus),
-			chapter.DerivedGenerationIDEQ(target.DerivedGenerationID),
-			chapter.LastBeatEQ(target.LastBeat),
-			predicate.Chapter(func(selector *sql.Selector) {
-				openLoopsPredicate := sqljson.ValueEQ(chapter.FieldOpenLoops, target.OpenLoops)
-				if len(target.OpenLoops) == 0 {
-					openLoopsPredicate = sql.Or(
-						sql.IsNull(chapter.FieldOpenLoops),
-						openLoopsPredicate,
-					)
-				}
-				selector.Where(openLoopsPredicate)
-			}),
-			chapter.NextActionEQ(target.NextAction),
 			chapter.UpdatedAtEQ(target.UpdatedAt),
 		).
 		SetContent(state.Draft).
@@ -1219,6 +1247,10 @@ func (s *entGenerationChapterStore) Save(
 		SetNextAction(state.Continuity.NextAction).
 		Save(ctx)
 	if ent.IsNotFound(err) {
+		if current, qErr := txClient.Chapter.Get(ctx, target.ID); qErr == nil {
+			log.Printf("[Generation] chapter_changed chapter_id=%d order %d->%d updated_at %v->%v",
+				target.ID, target.Order, current.Order, target.UpdatedAt, current.UpdatedAt)
+		}
 		return 0, errGenerationChapterChanged
 	}
 	if err != nil {
@@ -2581,7 +2613,11 @@ func (s *Server) HandleDeleteChapter(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.generationGuard.releaseMutation(chapterNovel.ID)
 
-	if err := deleteChapterWithIntegrity(r.Context(), s.db, id); err != nil {
+	deleteOpts := make([]deleteChapterOption, 0, 1)
+	if resequence := strings.TrimSpace(r.URL.Query().Get("resequence")); resequence == "true" || resequence == "1" {
+		deleteOpts = append(deleteOpts, WithChapterResequence())
+	}
+	if err := deleteChapterWithIntegrity(r.Context(), s.db, id, deleteOpts...); err != nil {
 		if ent.IsNotFound(err) {
 			http.Error(w, "chapter not found", http.StatusNotFound)
 			return

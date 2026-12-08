@@ -333,3 +333,59 @@ func TestAllowedChapterMoveInvalidatesMovedChapter(t *testing.T) {
 		t.Fatalf("moved chapter = %#v", moved)
 	}
 }
+
+func TestRegenerateStaleChapterWithNullOpenLoopsSucceeds(t *testing.T) {
+	dsn := os.Getenv("AI_NOVEL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("AI_NOVEL_TEST_POSTGRES_DSN is not set")
+	}
+	client, err := ent.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	if err := client.Schema.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	novelRow, chapters := createStaleTestNovel(t, ctx, client, "regen-stale", 1, 2)
+	// 模拟 stale 且 open_loops 为 NULL（markFollowingChaptersStale 之后的典型状态）。
+	if err := client.Chapter.UpdateOneID(chapters[1].ID).
+		SetStatus(string(domain.StatusStale)).
+		SetDerivedStatus(string(domain.DerivedStatusFailed)).
+		SetDerivedGenerationID("").
+		SetOpenLoops(nil).
+		Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store := &entGenerationChapterStore{client: client}
+	target, err := store.Prepare(ctx, novelRow.ID, chapters[1].ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.ID != chapters[1].ID {
+		t.Fatalf("target id = %d, want %d", target.ID, chapters[1].ID)
+	}
+	state := &agents.GenerationState{
+		GenerationID: "regen-stale-generation",
+		ChapterID:    fmt.Sprintf("%d", chapters[1].ID),
+		Draft:        validGeneratedContent(),
+		IsApproved:   true,
+		Continuity:   agents.ContinuityPacket{LastBeat: "结尾", NextAction: "下一步"},
+	}
+	state.Draft += "结尾下一步"
+	savedID, err := store.Save(ctx, target, state)
+	if err != nil {
+		t.Fatalf("regenerate stale chapter save failed: %v", err)
+	}
+	if savedID != chapters[1].ID {
+		t.Fatalf("saved id = %d, want %d", savedID, chapters[1].ID)
+	}
+	updated, err := client.Chapter.Get(ctx, chapters[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status != string(domain.StatusDraft) {
+		t.Fatalf("status = %q, want Draft", updated.Status)
+	}
+}
