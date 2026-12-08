@@ -1180,11 +1180,7 @@ func (s *entGenerationChapterStore) Save(
 			if previous.Status == string(domain.StatusStale) {
 				return 0, errGenerationEarlierChapterStale
 			}
-			currentPacket := agents.ContinuityPacket{
-				LastBeat:   strings.TrimSpace(previous.LastBeat),
-				OpenLoops:  append([]string(nil), previous.OpenLoops...),
-				NextAction: strings.TrimSpace(previous.NextAction),
-			}
+			currentPacket := continuityPacketFromChapter(previous)
 			if err := agents.ValidateContinuityPacket(&currentPacket); err != nil {
 				if !target.PreviousContinuity.IsEmpty() {
 					return 0, errGenerationChapterChanged

@@ -389,3 +389,52 @@ func TestRegenerateStaleChapterWithNullOpenLoopsSucceeds(t *testing.T) {
 		t.Fatalf("status = %q, want Draft", updated.Status)
 	}
 }
+
+func TestNewChapterSaveSucceedsWhenPreviousContinuityFieldsEmpty(t *testing.T) {
+	dsn := os.Getenv("AI_NOVEL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("AI_NOVEL_TEST_POSTGRES_DSN is not set")
+	}
+	client, err := ent.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	if err := client.Schema.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	novelRow, chapters := createStaleTestNovel(t, ctx, client, "empty-continuity", 1)
+	// 上一章连续性字段为空（典型：generated but continuity not persisted）。
+	prevContent := "这是上一章的完整正文内容，用来派生连续性，足以支撑后续章节的正常接续与推进。"
+	if err := client.Chapter.UpdateOneID(chapters[1].ID).
+		SetContent(prevContent).
+		SetWordCount(len([]rune(prevContent))).
+		SetLastBeat("").
+		SetNextAction("").
+		SetOpenLoops(nil).
+		Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store := &entGenerationChapterStore{client: client}
+	target, err := store.Prepare(ctx, novelRow.ID, 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.PreviousContinuity.IsEmpty() {
+		t.Fatalf("expected derived continuity for empty previous fields, got empty packet")
+	}
+	state := &agents.GenerationState{
+		GenerationID: "empty-continuity-generation",
+		Draft:        validGeneratedContent(),
+		IsApproved:   true,
+		Continuity:   agents.ContinuityPacket{LastBeat: "结尾", NextAction: "下一步"},
+	}
+	state.Draft += "结尾下一步"
+	if _, err := store.Save(ctx, target, state); err != nil {
+		t.Fatalf("new chapter save with empty previous continuity failed: %v", err)
+	}
+	if _, err := client.Chapter.Query().Where(chapter.HasNovelWith(novel.ID(novelRow.ID)), chapter.OrderEQ(2)).Only(ctx); err != nil {
+		t.Fatalf("chapter 2 not created: %v", err)
+	}
+}
