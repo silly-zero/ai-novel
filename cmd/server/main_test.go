@@ -43,3 +43,37 @@ func TestReviewerChatConfig(t *testing.T) {
 		t.Fatalf("zero-temperature reviewer config = %#v, %v", got, ok)
 	}
 }
+
+func TestDerivedChatConfig(t *testing.T) {
+	chat := config.ChatConfig{
+		APIKey:          "secret",
+		BaseURL:         "https://example.test/v1",
+		Model:           "default-model",
+		MaxTokens:       8192,
+		ReasoningEffort: "low",
+		Timeout:         2 * time.Minute,
+	}
+
+	// 完全一致时复用正文客户端。
+	if got, ok := derivedChatConfig(chat, chat); ok || got.Model != "" {
+		t.Fatalf("identical derived config = %#v, %v; want reuse", got, ok)
+	}
+
+	// 独立 api_key 时走独立客户端，其余字段沿用。
+	derived := chat
+	derived.APIKey = "derived-secret"
+	got, ok := derivedChatConfig(chat, derived)
+	if !ok {
+		t.Fatal("distinct derived api_key reused default adapter")
+	}
+	if got.APIKey != "derived-secret" || got.Model != chat.Model || got.ReasoningEffort != chat.ReasoningEffort {
+		t.Fatalf("derived config = %#v", got)
+	}
+
+	// reasoning_effort 差异也应触发独立客户端。
+	derived = chat
+	derived.ReasoningEffort = "medium"
+	if _, ok := derivedChatConfig(chat, derived); !ok {
+		t.Fatal("different derived reasoning_effort reused default adapter")
+	}
+}

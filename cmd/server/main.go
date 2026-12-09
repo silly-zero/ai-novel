@@ -45,6 +45,19 @@ func openAIChatConfig(config config.ChatConfig) llm.ChatConfig {
 	}
 }
 
+// derivedChatConfig 在 llm.derived 与 chat 的实际连接参数存在差异（例如独立的 api_key/base_url/model）时，
+// 返回一个独立的派生模型配置；完全一致时返回 false，复用正文模型客户端。
+func derivedChatConfig(chat, derived config.ChatConfig) (llm.ChatConfig, bool) {
+	if strings.TrimSpace(derived.APIKey) == strings.TrimSpace(chat.APIKey) &&
+		strings.TrimSpace(derived.BaseURL) == strings.TrimSpace(chat.BaseURL) &&
+		strings.TrimSpace(derived.Model) == strings.TrimSpace(chat.Model) &&
+		strings.EqualFold(derived.ReasoningEffort, chat.ReasoningEffort) &&
+		derived.MaxTokens == chat.MaxTokens {
+		return llm.ChatConfig{}, false
+	}
+	return openAIChatConfig(derived), true
+}
+
 func reviewerChatConfig(chat config.ChatConfig, reviewer config.ReviewerConfig) (llm.ChatConfig, bool) {
 	reviewerModel := strings.TrimSpace(reviewer.Model)
 	if reviewerModel == "" {
@@ -97,6 +110,25 @@ func run() error {
 		return fmt.Errorf("初始化 LLM 失败: %w", err)
 	}
 
+	// 派生（记忆/角色/世界观）默认复用正文模型，但可用 llm.derived 独立配置一个 key/base_url/model，
+	// 以便把派生请求与正文写作分流、或单独降低推理强度，避免世界观抽取长文本时超时。
+	// 派生统一走原生 HTTP 非流式调用（PreferDirectHTTP），规避 eino 在大响应 chunked 读取上的偶发挂起。
+	derivedLLM := agents.LLMService(llmAdapter)
+	{
+		derivedConfig, ok := derivedChatConfig(cfg.LLM.Chat, cfg.LLM.Derived)
+		if !ok {
+			derivedConfig = openAIChatConfig(cfg.LLM.Chat)
+			// 复用正文模型参数时，max_tokens 取正文配置。
+			derivedConfig.MaxTokens = cfg.LLM.Chat.MaxTokens
+		}
+		derivedConfig.PreferDirectHTTP = true
+		derivedAdapter, derr := llm.NewOpenAIAdapter(startupCtx, derivedConfig)
+		if derr != nil {
+			return fmt.Errorf("初始化派生模型失败: %w", derr)
+		}
+		derivedLLM = derivedAdapter
+	}
+
 	embeddingConfig := cfg.LLM.Embedding
 	embedder, err := llm.NewOpenAIEmbedder(startupCtx, llm.EmbeddingConfig{
 		APIKey:  embeddingConfig.APIKey,
@@ -110,14 +142,15 @@ func run() error {
 
 	vStore := vectorstore.NewEntVectorStore(dbClient.Client)
 
-	ingestionUC := usecases.NewIngestionUseCase(llmAdapter, embedder, vStore)
+	ingestionUC := usecases.NewIngestionUseCase(derivedLLM, embedder, vStore)
 
 	charRepo := database.NewCharacterRepository(dbClient.Client)
-	charAgent := agents.NewCharacterAgent(llmAdapter, charRepo)
+	charAgent := agents.NewCharacterAgent(derivedLLM, charRepo)
 	charUC := usecases.NewCharacterUseCase(charAgent)
 
 	worldRepo := database.NewWorldRepository(dbClient.Client)
-	worldAgent := agents.NewWorldAgent(llmAdapter, worldRepo)
+	worldAgent := agents.NewWorldAgent(derivedLLM, worldRepo)
+	agents.SetWorldDiagnosticHook(func(message string) { log.Printf("[World] %s", message) })
 	worldUC := usecases.NewWorldUseCase(worldAgent)
 	derivedRepo := database.NewDerivedTaskRepository(dbClient.Client)
 	derivedOrchestrator := usecases.NewDerivedOrchestrator(derivedRepo, usecases.DerivedOrchestratorConfig{

@@ -52,6 +52,7 @@ type LLMConfig struct {
 	Chat      ChatConfig      `mapstructure:"chat"`
 	Reviewer  ReviewerConfig  `mapstructure:"reviewer"`
 	Embedding EmbeddingConfig `mapstructure:"embedding"`
+	Derived   ChatConfig      `mapstructure:"derived"`
 }
 
 type ReviewerConfig struct {
@@ -266,6 +267,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	cfg.App.ShutdownTimeout = appDurations["app.shutdown_timeout"]
 	cfg.LLM.Chat.MaxTokens = maxTokens
 	cfg.LLM.Chat.Timeout = chatTimeout
+	cfg.LLM.Derived.Timeout = chatTimeout
 	cfg.LLM.Reviewer.Temperature = reviewerTemperature
 	cfg.LLM.Embedding.Timeout = embeddingTimeout
 	cfg.RAG.MinSimilarity = ragMinSimilarity
@@ -510,6 +512,7 @@ func validate(cfg *Config) error {
 	cfg.LLM.Chat.Model = strings.TrimSpace(cfg.LLM.Chat.Model)
 	cfg.LLM.Chat.ReasoningEffort = strings.ToLower(strings.TrimSpace(cfg.LLM.Chat.ReasoningEffort))
 	cfg.LLM.Reviewer.Model = strings.TrimSpace(cfg.LLM.Reviewer.Model)
+	cfg.LLM.Derived = normalizeDerivedChatConfig(cfg.LLM.Derived, cfg.LLM.Chat)
 	cfg.LLM.Embedding.APIKey = strings.TrimSpace(cfg.LLM.Embedding.APIKey)
 	cfg.LLM.Embedding.BaseURL = strings.TrimSpace(cfg.LLM.Embedding.BaseURL)
 	cfg.LLM.Embedding.Model = strings.TrimSpace(cfg.LLM.Embedding.Model)
@@ -543,10 +546,43 @@ func validate(cfg *Config) error {
 	default:
 		return fmt.Errorf("llm.chat.reasoning_effort must be one of low, medium, high")
 	}
+	switch cfg.LLM.Derived.ReasoningEffort {
+	case "", "low", "medium", "high":
+	default:
+		return fmt.Errorf("llm.derived.reasoning_effort must be one of low, medium, high")
+	}
+	if cfg.LLM.Derived.MaxTokens <= 0 {
+		return fmt.Errorf("llm.derived.max_tokens must be greater than zero")
+	}
 	if cfg.RAG.CandidateLimit < cfg.RAG.ResultLimit {
 		return fmt.Errorf("rag.candidate_limit must be greater than or equal to rag.result_limit")
 	}
 	return nil
+}
+
+// normalizeDerivedChatConfig 将派生（记忆/角色/世界观）模型配置规范化：
+// 任一字段留空则回落到 chat 配置，使派生默认走正文模型，但可用独立 key/base_url/model 隔离。
+func normalizeDerivedChatConfig(derived, chat ChatConfig) ChatConfig {
+	derived.APIKey = strings.TrimSpace(derived.APIKey)
+	derived.BaseURL = strings.TrimSpace(derived.BaseURL)
+	derived.Model = strings.TrimSpace(derived.Model)
+	derived.ReasoningEffort = strings.ToLower(strings.TrimSpace(derived.ReasoningEffort))
+	if derived.APIKey == "" {
+		derived.APIKey = chat.APIKey
+	}
+	if derived.BaseURL == "" {
+		derived.BaseURL = chat.BaseURL
+	}
+	if derived.Model == "" {
+		derived.Model = chat.Model
+	}
+	if derived.MaxTokens <= 0 {
+		derived.MaxTokens = chat.MaxTokens
+	}
+	if derived.ReasoningEffort == "" {
+		derived.ReasoningEffort = chat.ReasoningEffort
+	}
+	return derived
 }
 
 func isPlaceholderAPIKey(value string) bool {

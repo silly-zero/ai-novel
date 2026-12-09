@@ -1,10 +1,15 @@
 package llm
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +23,9 @@ import (
 type OpenAIAdapter struct {
 	chatModel   model.ChatModel
 	retryPolicy retryPolicy
+
+	cfg    ChatConfig
+	client *http.Client
 }
 
 type ChatConfig struct {
@@ -28,10 +36,36 @@ type ChatConfig struct {
 	Temperature     *float32
 	ReasoningEffort string
 	Timeout         time.Duration
+	// PreferDirectHTTP 为 true 时，非流式 Generate/GenerateJSONObject 走原生 http.Client，
+	// 规避 eino/go-openai 在部分网关大响应 chunked 读取上的偶发挂起（派生抽取使用）。
+	PreferDirectHTTP bool
+}
+
+// newLLMHTTPClient 构建强制使用 HTTP/1.1 的客户端。
+// 部分 OpenAI 兼容网关（如 DeepSeek）在 HTTP/2 下响应体读取可能长时间不结束（http2pipe 卡死），
+// 而 HTTP/1.1 稳定。这里禁用 h2，避免派生/生成请求在网络层挂起。
+func newLLMHTTPClient(timeout time.Duration) *http.Client {
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     false,
+		TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
+		DisableCompression:    true, // 强制 Accept-Encoding: identity，规避部分网关 gzip+chunked 响应体读取挂起
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+	return &http.Client{Transport: transport, Timeout: timeout}
 }
 
 func NewOpenAIAdapter(ctx context.Context, config ChatConfig) (*OpenAIAdapter, error) {
 	maxTokens := config.MaxTokens
+	httpTimeout := config.Timeout
+	if httpTimeout <= 0 {
+		httpTimeout = 5 * time.Minute
+	}
+	httpClient := newLLMHTTPClient(httpTimeout)
 	cm, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
 		APIKey:          config.APIKey,
 		BaseURL:         config.BaseURL,
@@ -39,6 +73,7 @@ func NewOpenAIAdapter(ctx context.Context, config ChatConfig) (*OpenAIAdapter, e
 		MaxTokens:       &maxTokens,
 		Temperature:     config.Temperature,
 		ReasoningEffort: reasoningEffortLevel(config.ReasoningEffort),
+		HTTPClient:      httpClient,
 		Timeout:         config.Timeout,
 	})
 	if err != nil {
@@ -48,6 +83,8 @@ func NewOpenAIAdapter(ctx context.Context, config ChatConfig) (*OpenAIAdapter, e
 	return &OpenAIAdapter{
 		chatModel:   cm,
 		retryPolicy: defaultRetryPolicy(),
+		cfg:         config,
+		client:      httpClient,
 	}, nil
 }
 
@@ -77,6 +114,9 @@ func (a *OpenAIAdapter) Generate(
 	systemPrompt string,
 	userPrompt string,
 ) (string, error) {
+	if a.cfg.PreferDirectHTTP && a.client != nil {
+		return a.directChat(ctx, systemPrompt, userPrompt, nil)
+	}
 	return a.generate(ctx, systemPrompt, userPrompt)
 }
 
@@ -85,16 +125,129 @@ func (a *OpenAIAdapter) GenerateJSONObject(
 	systemPrompt string,
 	userPrompt string,
 ) (string, error) {
+	responseFormat := map[string]any{"type": "json_object"}
+	if a.cfg.PreferDirectHTTP && a.client != nil {
+		return a.directChat(ctx, systemPrompt, userPrompt, responseFormat)
+	}
 	return a.generate(
 		ctx,
 		systemPrompt,
 		userPrompt,
-		openai.WithExtraFields(map[string]any{
-			"response_format": map[string]any{
-				"type": "json_object",
-			},
-		}),
+		openai.WithExtraFields(map[string]any{"response_format": responseFormat}),
 	)
+}
+
+// attemptTimeout 限制单次模型调用的最长等待；超过此值多半是网络读取挂起，按可重试处理，避免等到外层超时。
+const attemptTimeout = 90 * time.Second
+
+// GenerateJSONText 用原生 http.Client + io.ReadAll 发起一次非流式对话请求，返回模型文本。
+// 不强制 response_format，由 prompt 约束输出 JSON（用于派生抽取的数组输出）。
+func (a *OpenAIAdapter) GenerateJSONText(
+	ctx context.Context,
+	systemPrompt string,
+	userPrompt string,
+) (string, error) {
+	if a.client == nil || a.cfg.BaseURL == "" {
+		return a.generate(ctx, systemPrompt, userPrompt)
+	}
+	return a.directChat(ctx, systemPrompt, userPrompt, nil)
+}
+
+// directChat 通过原生 http.Client 发起非流式对话，返回内容文本。
+// responseFormat 为 nil 时不设置 response_format（避免数组被强制包成对象）。
+func (a *OpenAIAdapter) directChat(
+	ctx context.Context,
+	systemPrompt string,
+	userPrompt string,
+	responseFormat map[string]any,
+) (string, error) {
+	payload := map[string]any{
+		"model": a.cfg.Model,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": userPrompt},
+		},
+		"max_tokens": a.cfg.MaxTokens,
+	}
+	if responseFormat != nil {
+		payload["response_format"] = responseFormat
+	}
+	if a.cfg.Temperature != nil {
+		payload["temperature"] = *a.cfg.Temperature
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("encode chat request: %w", err)
+	}
+	endpoint := strings.TrimRight(a.cfg.BaseURL, "/") + "/chat/completions"
+	return withRetry(ctx, a.retryPolicy, func() (string, error) {
+		return a.doChatCompletion(ctx, endpoint, body)
+	})
+}
+
+func (a *OpenAIAdapter) doChatCompletion(ctx context.Context, endpoint string, body []byte) (string, error) {
+	attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("build chat request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return "", normalizeHTTPAttemptError(ctx, "chat json text", err)
+	}
+	defer resp.Body.Close()
+	raw, readErr := io.ReadAll(resp.Body)
+	if readErr != nil {
+		return "", normalizeHTTPAttemptError(ctx, "chat json text", readErr)
+	}
+	if resp.StatusCode != http.StatusOK {
+		retryable := resp.StatusCode == 408 || resp.StatusCode == 429 || resp.StatusCode >= 500
+		return "", &ProviderError{Operation: "chat json text", StatusCode: resp.StatusCode, Code: truncateForError(string(raw)), Retryable: retryable, Cause: errors.New("unexpected status")}
+	}
+	var parsed chatCompletionResponse
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return "", &ProviderError{Operation: "chat json text decode", Retryable: true, Cause: err}
+	}
+	if parsed.Error != nil {
+		return "", &ProviderError{Operation: "chat json text", Code: parsed.Error.Type, Cause: errors.New(parsed.Error.Message)}
+	}
+	if len(parsed.Choices) == 0 || strings.TrimSpace(parsed.Choices[0].Message.Content) == "" {
+		return "", &ModelResponseError{}
+	}
+	return strings.TrimSpace(parsed.Choices[0].Message.Content), nil
+}
+
+type chatCompletionResponse struct {
+	Choices []struct {
+		Message struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Error *struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+	} `json:"error"`
+}
+
+func normalizeHTTPAttemptError(ctx context.Context, operation string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	// 单次尝试超时、网络超时或读取中断均视为可重试，交由 withRetry 退避重试。
+	return &ProviderError{Operation: operation, Retryable: true, Cause: err}
+}
+
+func truncateForError(value string) string {
+	runes := []rune(value)
+	if len(runes) > 200 {
+		return string(runes[:200])
+	}
+	return value
 }
 
 func (a *OpenAIAdapter) generate(
@@ -104,12 +257,18 @@ func (a *OpenAIAdapter) generate(
 	opts ...model.Option,
 ) (string, error) {
 	resp, err := withRetry(ctx, a.retryPolicy, func() (*schema.Message, error) {
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, attemptTimeout)
+		defer cancelAttempt()
 		resp, err := a.chatModel.Generate(
-			ctx,
+			attemptCtx,
 			messagesFor(systemPrompt, userPrompt),
 			opts...,
 		)
 		if err := normalizeProviderError("chat generate", ctx, err); err != nil {
+			// 外层 ctx 若仍存活，则本次失败来自单次尝试超时（响应体读取挂起），应视为可重试。
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				return nil, &ProviderError{Operation: "chat generate", Retryable: true, Cause: err}
+			}
 			return nil, err
 		}
 		if resp == nil || strings.TrimSpace(resp.Content) == "" {

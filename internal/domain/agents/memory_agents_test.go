@@ -350,7 +350,7 @@ func TestCharacterAgentFillsMissingStaticFields(t *testing.T) {
 	}
 }
 
-func TestWorldAgentPromptRequiresEmptyArrayWithoutExplicitUpdates(t *testing.T) {
+func TestWorldAgentPromptExtractsInsteadOfSelfRejecting(t *testing.T) {
 	repo := &worldRepositoryFake{}
 	llm := &queuedStructuredLLM{responses: []string{"[]"}}
 	_, err := NewWorldAgent(llm, repo).Run(context.Background(), &GenerationState{
@@ -359,9 +359,16 @@ func TestWorldAgentPromptRequiresEmptyArrayWithoutExplicitUpdates(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"明确发生", "空数组 []", "不要输出该设定", "先从正文选定连续原文", "直接省略该更新"} {
+	// 精简后的 prompt 应保留硬约束（字段、逐字证据、JSON），
+	// 同时不再包含会让非推理模型过度保守、直接返回 [] 的“必须空数组/直接省略”指令。
+	for _, rule := range []string{"当前状态", "原文依据", "逐字", "JSON"} {
 		if !strings.Contains(llm.systems[0], rule) {
 			t.Fatalf("world prompt missing %q", rule)
+		}
+	}
+	for _, forbidden := range []string{"必须严格输出空数组", "不要输出该设定", "直接省略该更新"} {
+		if strings.Contains(llm.systems[0], forbidden) {
+			t.Fatalf("world prompt still contains self-rejecting rule %q", forbidden)
 		}
 	}
 }
@@ -440,5 +447,129 @@ func TestWorldAgentReturnsRepositoryErrors(t *testing.T) {
 	agent = NewWorldAgent(memoryAgentTestLLM{response: `[{"category":"地理","name":"青云山","description":"群山中的修炼宗门","current_state":"山门已经封闭","identity_evidence":"青云山","static_evidence":"群山中的修炼宗门","state_evidence":"山门已经封闭"}]`}, &worldRepositoryFake{saveErr: saveErr})
 	if _, err := agent.Run(context.Background(), &GenerationState{GenerationID: "generation", NovelID: "7", ChapterID: "11", ChapterIndex: 4, Draft: characterEvidenceDraft()}); !errors.Is(err, saveErr) {
 		t.Fatalf("save setting error = %v, want %v", err, saveErr)
+	}
+}
+
+func TestWorldAgentSegmentsLongDraftAndMergesUpdates(t *testing.T) {
+	ledger := "  青云山 终年云雾环绕的修炼宗门 第一段山门封闭 玄天镜 可映照灵力轨迹的古镜 由林云持有 "
+	filler := strings.Repeat("正文铺垫", worldExtractSegmentRunes)
+	tail := "  第二段山门重新开放"
+	draft := ledger + filler + tail
+
+	segments := splitWorldExtractSegments(draft, worldExtractSegmentRunes, worldExtractMaxSegments)
+	if len(segments) < 2 {
+		t.Fatalf("expected draft to split into multiple segments, got %d", len(segments))
+	}
+	if !strings.Contains(segments[len(segments)-1], "山门重新开放") {
+		t.Fatalf("last segment should contain the final update")
+	}
+
+	repo := &worldRepositoryFake{}
+	// 按段预置回复：首段给出设定+状态，末段更新同一设定的状态，中间段无更新。
+	first := `[{"category":"地理","name":"青云山","description":"终年云雾环绕的修炼宗门","current_state":"第一段结束时山门封闭","identity_evidence":"青云山","static_evidence":"终年云雾环绕的修炼宗门","state_evidence":"第一段山门封闭"},{"category":"宝物","name":"玄天镜","description":"可映照灵力轨迹的古镜","current_state":"第一段结束时由林云持有","identity_evidence":"玄天镜","static_evidence":"可映照灵力轨迹的古镜","state_evidence":"由林云持有"}]`
+	empty := "[]"
+	last := `[{"category":"地理","name":"青云山","description":"终年云雾环绕的修炼宗门","current_state":"第二段结束时山门重新开放","identity_evidence":"青云山","static_evidence":"终年云雾环绕的修炼宗门","state_evidence":"山门重新开放"}]`
+	responses := make([]string, 0, len(segments))
+	for i := range segments {
+		switch {
+		case i == 0:
+			responses = append(responses, first)
+		case i == len(segments)-1:
+			responses = append(responses, last)
+		default:
+			responses = append(responses, empty)
+		}
+	}
+	llm := &queuedStructuredLLM{responses: responses}
+
+	updates, err := NewWorldAgent(llm, repo).extractUpdates(context.Background(), segments, nil, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updates) != 2 {
+		t.Fatalf("merged updates = %d, want 2 (deduped by name)", len(updates))
+	}
+	var qingYun *WorldSettingUpdate
+	for i := range updates {
+		if updates[i].Name == "青云山" {
+			qingYun = &updates[i]
+		}
+	}
+	if qingYun == nil || qingYun.CurrentState != "第二段结束时山门重新开放" {
+		t.Fatalf("merged 青云山 = %#v, want later segment state", qingYun)
+	}
+}
+
+func TestWorldAgentContinuesWhenOneSegmentFails(t *testing.T) {
+	ledger := "  第一段山门封闭 正文说明"
+	filler := strings.Repeat("正文铺垫", worldExtractSegmentRunes)
+	tail := "  玄天镜 可映照灵力轨迹的古镜 第二段由林云持有"
+	draft := ledger + filler + tail
+
+	segments := splitWorldExtractSegments(draft, worldExtractSegmentRunes, worldExtractMaxSegments)
+	if len(segments) < 2 {
+		t.Fatalf("expected multiple segments, got %d", len(segments))
+	}
+
+	repo := &worldRepositoryFake{}
+	// 第一段失败，其余段都返回宝物设定。
+	errs := make([]error, len(segments))
+	errs[0] = errors.New("segment timeout")
+	responses := make([]string, len(segments))
+	for i := 1; i < len(segments); i++ {
+		responses[i] = `[{"category":"宝物","name":"玄天镜","description":"可映照灵力轨迹的古镜","current_state":"本章结束时由林云持有","identity_evidence":"玄天镜","static_evidence":"可映照灵力轨迹的古镜","state_evidence":"由林云持有"}]`
+	}
+	llm := &queuedStructuredLLM{responses: responses, errors: errs}
+
+	updates, err := NewWorldAgent(llm, repo).extractUpdates(context.Background(), segments, nil, draft)
+	if err != nil {
+		t.Fatalf("one segment failure should not fail the chapter: %v", err)
+	}
+	if len(updates) != 1 || updates[0].Name != "玄天镜" {
+		t.Fatalf("updates = %#v, want single 玄天镜 from successful segments", updates)
+	}
+}
+
+func TestSplitWorldExtractSegments(t *testing.T) {
+	if got := splitWorldExtractSegments("   ", 100, 6); got != nil {
+		t.Fatalf("blank draft = %#v, want nil", got)
+	}
+	short := "第一段\n第二段"
+	if got := splitWorldExtractSegments(short, 100, 6); len(got) != 1 || strings.TrimSpace(got[0]) != short {
+		t.Fatalf("short draft = %#v, want single segment", got)
+	}
+	long := strings.Repeat("甲", 4500)
+	got := splitWorldExtractSegments(long, 1800, 6)
+	if len(got) != 3 {
+		t.Fatalf("len = %d, want 3", len(got))
+	}
+	for _, segment := range got {
+		if n := len([]rune(segment)); n > 1800 {
+			t.Fatalf("segment length %d exceeds 1800", n)
+		}
+	}
+	capped := splitWorldExtractSegments(strings.Repeat("乙", 20000), 1800, 6)
+	if len(capped) > 6 {
+		t.Fatalf("segments = %d, want <= 6", len(capped))
+	}
+}
+
+func TestWorldEvidenceToleratesPunctuationDifference(t *testing.T) {
+	// 正文含全角引号与标点；模型证据先去引号、空格，应仍被判为有依据。
+	draft := "灰袍人手里那几块“劣质灵石”能用三天，加上自己修炼消耗。"
+	updates := []WorldSettingUpdate{{
+		Category: "宝物", Name: "劣质灵石",
+		Description:      "低阶灵石",
+		CurrentState:     "够用三天",
+		IdentityEvidence: "劣质灵石",
+		StaticEvidence:   "劣质灵石",
+		StateEvidence:    "能用三天加上自己修炼消耗",
+	}}
+	if err := validateWorldSettingUpdatesForDraft(nil, draft, draft)(&updates); err != nil {
+		t.Fatalf("punctuation-tolerant evidence rejected: %v", err)
+	}
+	updates[0].StateEvidence = "完全不存在的内容"
+	if err := validateWorldSettingUpdatesForDraft(nil, draft, draft)(&updates); err == nil {
+		t.Fatal("fabricated evidence should be rejected")
 	}
 }
