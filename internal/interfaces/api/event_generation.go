@@ -88,12 +88,24 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	targets := make([]*generationChapterTarget, chapterCount)
 	for index := range targets {
 		prepareCtx, prepareCancel := context.WithTimeout(generationCtx, 10*time.Second)
-		targets[index], err = s.chapterStore.Prepare(prepareCtx, novelID, 0, startOrder+index)
+		preparedTarget, prepareErr := s.chapterStore.Prepare(prepareCtx, novelID, 0, startOrder+index)
 		prepareCancel()
-		if err != nil {
-			sendGenerationError(sse, generationID, err)
+		if prepareErr != nil {
+			// 连续新增章节时，后续章的前一章尚未落库（要等本批次写完才保存），
+			// Prepare 会因“缺上一章”失败。此时构造占位 target，连续性在段循环中由上一段草稿派生。
+			if index > 0 && errors.Is(prepareErr, errGenerationPreviousChapterMissing) {
+				targets[index] = &generationChapterTarget{
+					NovelID:        novelID,
+					Order:          startOrder + index,
+					NovelUpdatedAt: novelRow.UpdatedAt,
+					isNew:          true,
+				}
+				continue
+			}
+			sendGenerationError(sse, generationID, prepareErr)
 			return
 		}
+		targets[index] = preparedTarget
 	}
 
 	streamChan := make(chan agents.GenerationStreamEvent)
@@ -166,6 +178,10 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			"chapter_index": prepared.ChapterIndex,
 			"chapter_count": chapterCount,
 			"segment":       index + 1,
+			"context_stats": map[string]int{
+				"context_lines":    1 + strings.Count(prepared.Context, "\n"),
+				"scene_card_lines": 1 + strings.Count(prepared.SceneCard, "\n"),
+			},
 		}); err != nil {
 			return
 		}

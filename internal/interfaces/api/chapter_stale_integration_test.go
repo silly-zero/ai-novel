@@ -438,3 +438,50 @@ func TestNewChapterSaveSucceedsWhenPreviousContinuityFieldsEmpty(t *testing.T) {
 		t.Fatalf("chapter 2 not created: %v", err)
 	}
 }
+
+func TestSaveEventCreatesConsecutiveNewChapters(t *testing.T) {
+	dsn := os.Getenv("AI_NOVEL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("AI_NOVEL_TEST_POSTGRES_DSN is not set")
+	}
+	client, err := ent.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	if err := client.Schema.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	novelRow, chapters := createStaleTestNovel(t, ctx, client, "event-new", 1)
+	novelRow.UpdatedAt = chapters[1].UpdatedAt // 无关紧要，SaveEvent 用 targets[0].NovelUpdatedAt
+	updatedAt, err := client.Novel.Get(ctx, novelRow.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 占位 target：新增第 2、3 章（前一章尚未落库，模拟连续新增）。
+	targets := []*generationChapterTarget{
+		{NovelID: novelRow.ID, Order: 2, NovelUpdatedAt: updatedAt.UpdatedAt, isNew: true},
+		{NovelID: novelRow.ID, Order: 3, NovelUpdatedAt: updatedAt.UpdatedAt, isNew: true},
+	}
+	contents := []string{
+		validGeneratedContent() + "第一段结尾。",
+		validGeneratedContent() + "第二段结尾。",
+	}
+	store := &entGenerationChapterStore{client: client}
+	ids, err := store.SaveEvent(ctx, targets, "event-new-generation", contents)
+	if err != nil {
+		t.Fatalf("SaveEvent consecutive new chapters failed: %v", err)
+	}
+	if len(ids) != 2 {
+		t.Fatalf("ids = %v", ids)
+	}
+	ch2, err := client.Chapter.Query().Where(chapter.HasNovelWith(novel.ID(novelRow.ID)), chapter.OrderEQ(2)).Only(ctx)
+	if err != nil || ch2.ID != ids[0] {
+		t.Fatalf("chapter2 = %#v err=%v want id %d", ch2, err, ids[0])
+	}
+	ch3, err := client.Chapter.Query().Where(chapter.HasNovelWith(novel.ID(novelRow.ID)), chapter.OrderEQ(3)).Only(ctx)
+	if err != nil || ch3.ID != ids[1] {
+		t.Fatalf("chapter3 = %#v err=%v want id %d", ch3, err, ids[1])
+	}
+}
