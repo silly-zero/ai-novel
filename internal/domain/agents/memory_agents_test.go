@@ -456,7 +456,7 @@ func TestWorldAgentSegmentsLongDraftAndMergesUpdates(t *testing.T) {
 	tail := "  第二段山门重新开放"
 	draft := ledger + filler + tail
 
-	segments := splitWorldExtractSegments(draft, worldExtractSegmentRunes, worldExtractMaxSegments)
+	segments := splitExtractionSegments(draft, worldExtractSegmentRunes, worldExtractMaxSegments)
 	if len(segments) < 2 {
 		t.Fatalf("expected draft to split into multiple segments, got %d", len(segments))
 	}
@@ -506,7 +506,7 @@ func TestWorldAgentContinuesWhenOneSegmentFails(t *testing.T) {
 	tail := "  玄天镜 可映照灵力轨迹的古镜 第二段由林云持有"
 	draft := ledger + filler + tail
 
-	segments := splitWorldExtractSegments(draft, worldExtractSegmentRunes, worldExtractMaxSegments)
+	segments := splitExtractionSegments(draft, worldExtractSegmentRunes, worldExtractMaxSegments)
 	if len(segments) < 2 {
 		t.Fatalf("expected multiple segments, got %d", len(segments))
 	}
@@ -531,15 +531,15 @@ func TestWorldAgentContinuesWhenOneSegmentFails(t *testing.T) {
 }
 
 func TestSplitWorldExtractSegments(t *testing.T) {
-	if got := splitWorldExtractSegments("   ", 100, 6); got != nil {
+	if got := splitExtractionSegments("   ", 100, 6); got != nil {
 		t.Fatalf("blank draft = %#v, want nil", got)
 	}
 	short := "第一段\n第二段"
-	if got := splitWorldExtractSegments(short, 100, 6); len(got) != 1 || strings.TrimSpace(got[0]) != short {
+	if got := splitExtractionSegments(short, 100, 6); len(got) != 1 || strings.TrimSpace(got[0]) != short {
 		t.Fatalf("short draft = %#v, want single segment", got)
 	}
 	long := strings.Repeat("甲", 4500)
-	got := splitWorldExtractSegments(long, 1800, 6)
+	got := splitExtractionSegments(long, 1800, 6)
 	if len(got) != 3 {
 		t.Fatalf("len = %d, want 3", len(got))
 	}
@@ -548,7 +548,7 @@ func TestSplitWorldExtractSegments(t *testing.T) {
 			t.Fatalf("segment length %d exceeds 1800", n)
 		}
 	}
-	capped := splitWorldExtractSegments(strings.Repeat("乙", 20000), 1800, 6)
+	capped := splitExtractionSegments(strings.Repeat("乙", 20000), 1800, 6)
 	if len(capped) > 6 {
 		t.Fatalf("segments = %d, want <= 6", len(capped))
 	}

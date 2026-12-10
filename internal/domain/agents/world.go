@@ -240,7 +240,7 @@ func (a *WorldAgent) Run(ctx context.Context, state *GenerationState) (*Generati
 		return state, fmt.Errorf("list existing world settings: %w", err)
 	}
 
-	segments := splitWorldExtractSegments(state.Draft, worldExtractSegmentRunes, worldExtractMaxSegments)
+	segments := splitExtractionSegments(state.Draft, worldExtractSegmentRunes, worldExtractMaxSegments)
 	updates, extractErr := a.extractUpdates(ctx, segments, existingSettings, state.Draft)
 
 	// 抽取失败时不清空已有世界观状态：仅在无错误时才写回（可能是空更新）。
@@ -397,9 +397,9 @@ func mergeWorldUpdates(results [][]WorldSettingUpdate) []WorldSettingUpdate {
 	return merged
 }
 
-// splitWorldExtractSegments 在段落边界把正文切成每段不超过 maxRunes 的若干片段。
+// splitExtractionSegments 在段落边界把正文切成每段不超过 maxRunes 的若干片段。
 // 段落超长时退化为按 rune 硬切。最多返回 maxSegments 段，超出部分并入最后一段以保留完整证据来源。
-func splitWorldExtractSegments(draft string, maxRunes, maxSegments int) []string {
+func splitExtractionSegments(draft string, maxRunes, maxSegments int) []string {
 	text := strings.TrimSpace(draft)
 	if text == "" {
 		return nil

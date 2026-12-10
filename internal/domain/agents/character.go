@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	domain "github.com/ai-novel/studio/internal/domain/novel"
 )
@@ -174,9 +175,50 @@ func validateCharacterExtractionForDraft(
 	extracted *CharacterExtraction,
 	existing []*domain.Character,
 	draft string,
+	evidenceSources ...string,
 ) error {
 	if err := validateCharacterExtraction(extracted); err != nil {
 		return err
+	}
+	containsEvidence := func(evidence string) bool {
+		evidence = strings.TrimSpace(evidence)
+		if evidence == "" {
+			return false
+		}
+		if strings.Contains(draft, evidence) {
+			return true
+		}
+		for _, source := range evidenceSources {
+			if strings.Contains(source, evidence) {
+				return true
+			}
+		}
+		// 容错：允许标点/空白差异，仍要求正文可溯源。
+		if normalizedContains(draft, evidence) {
+			return true
+		}
+		for _, source := range evidenceSources {
+			if normalizedContains(source, evidence) {
+				return true
+			}
+		}
+		return false
+	}
+	checkEvidence := func(field, evidence string, required bool) error {
+		evidence = strings.TrimSpace(evidence)
+		if evidence == "" {
+			if required {
+				return fmt.Errorf("%s must not be blank", field)
+			}
+			return nil
+		}
+		if len([]rune(evidence)) > maxLedgerEvidenceRunes {
+			return fmt.Errorf("%s exceeds %d characters", field, maxLedgerEvidenceRunes)
+		}
+		if !containsEvidence(evidence) {
+			return fmt.Errorf("%s must be an exact draft substring", field)
+		}
+		return nil
 	}
 	existingByName := make(map[string]*domain.Character, len(existing))
 	for _, character := range existing {
@@ -184,7 +226,7 @@ func validateCharacterExtractionForDraft(
 	}
 	for index := range extracted.Characters {
 		update := &extracted.Characters[index]
-		if err := validateLedgerEvidence(fmt.Sprintf("characters[%d].identity_evidence", index), update.IdentityEvidence, draft, true); err != nil {
+		if err := checkEvidence(fmt.Sprintf("characters[%d].identity_evidence", index), update.IdentityEvidence, true); err != nil {
 			return err
 		}
 		existingCharacter := existingByName[update.Name]
@@ -195,15 +237,15 @@ func validateCharacterExtractionForDraft(
 			(existingCharacter != nil && strings.TrimSpace(existingCharacter.Appearance) == "" && update.Appearance != "") ||
 			(existingCharacter != nil && strings.TrimSpace(existingCharacter.Personality) == "" && update.Personality != "") ||
 			(existingCharacter != nil && strings.TrimSpace(existingCharacter.Background) == "" && update.Background != "")
-		if err := validateLedgerEvidence(fmt.Sprintf("characters[%d].static_evidence", index), update.StaticEvidence, draft, staticRequired); err != nil {
+		if err := checkEvidence(fmt.Sprintf("characters[%d].static_evidence", index), update.StaticEvidence, staticRequired); err != nil {
 			return err
 		}
-		if err := validateLedgerEvidence(fmt.Sprintf("characters[%d].state_evidence", index), update.StateEvidence, draft, true); err != nil {
+		if err := checkEvidence(fmt.Sprintf("characters[%d].state_evidence", index), update.StateEvidence, true); err != nil {
 			return err
 		}
 	}
 	for index := range extracted.Relationships {
-		if err := validateLedgerEvidence(fmt.Sprintf("relationships[%d].evidence", index), extracted.Relationships[index].Evidence, draft, true); err != nil {
+		if err := checkEvidence(fmt.Sprintf("relationships[%d].evidence", index), extracted.Relationships[index].Evidence, true); err != nil {
 			return err
 		}
 	}
@@ -294,25 +336,52 @@ func (a *CharacterAgent) Run(ctx context.Context, state *GenerationState) (*Gene
   ]
 }`
 
-	userPrompt := fmt.Sprintf("%s\n\n【本章正文】\n%s\n\n请分析并输出角色账本更新结果：", charContext.String(), state.Draft)
-
-	extracted, err := generateStructuredObjectResponse(
-		ctx,
-		a.llm,
-		"character",
-		systemPrompt,
-		userPrompt,
-		decodeCharacterExtraction,
-		func(extracted *CharacterExtraction) error {
-			return validateCharacterExtractionForDraft(extracted, existingChars, state.Draft)
-		},
-	)
-	if err != nil {
-		if isCharacterStructuredFailure(err) {
+	// 按段抽取并合并：避免整章长输入下非推理模型遗漏或改写证据，单段失败不拖垮整章。
+	segments := splitExtractionSegments(state.Draft, worldExtractSegmentRunes, worldExtractMaxSegments)
+	if len(segments) == 0 {
+		// 正文为空时仍执行一次抽取（保持“空章也走一次分析”的既有行为）。
+		segments = []string{""}
+	}
+	var merged CharacterExtraction
+	var firstErr error
+	extractedAny := false
+	diagnostic := worldDiagnosticHook
+	for index, segment := range segments {
+		userPrompt := fmt.Sprintf("%s\n\n【本章正文片段】\n%s\n\n请分析并输出该片段的角色账本更新结果：", charContext.String(), segment)
+		started := time.Now()
+		extracted, extractErr := generateStructuredObjectResponse(
+			ctx,
+			a.llm,
+			"character",
+			systemPrompt,
+			userPrompt,
+			decodeCharacterExtraction,
+			func(extracted *CharacterExtraction) error {
+				return validateCharacterExtractionForDraft(extracted, existingChars, state.Draft, segment)
+			},
+		)
+		if diagnostic != nil {
+			diagnostic(fmt.Sprintf("character segment %d/%d runes=%d elapsed=%s err=%v", index+1, len(segments), len([]rune(segment)), time.Since(started), extractErr))
+		}
+		if extractErr != nil {
+			if firstErr == nil {
+				firstErr = extractErr
+			}
+			continue
+		}
+		merged = mergeCharacterExtraction(merged, extracted)
+		extractedAny = true
+	}
+	if !extractedAny {
+		if isCharacterStructuredFailure(firstErr) {
 			return state, nil
 		}
-		return state, err
+		if firstErr != nil {
+			return state, firstErr
+		}
+		return state, nil
 	}
+	extracted := merged
 
 	extractedNames := make(map[string]struct{}, len(extracted.Characters))
 	for _, update := range extracted.Characters {
@@ -382,4 +451,64 @@ func (a *CharacterAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 		return state, fmt.Errorf("replace chapter relationships: %w", err)
 	}
 	return state, nil
+}
+
+// mergeCharacterExtraction 合并多段抽取结果：角色按 name 去重（后段状态覆盖、缺失静态字段补全），
+// 关系按 source+target+type+operation 去重。
+func mergeCharacterExtraction(merged, next CharacterExtraction) CharacterExtraction {
+	characterIndex := make(map[string]int, len(merged.Characters)+len(next.Characters))
+	for i, c := range merged.Characters {
+		characterIndex[strings.TrimSpace(c.Name)] = i
+	}
+	for _, c := range next.Characters {
+		name := strings.TrimSpace(c.Name)
+		if name == "" {
+			continue
+		}
+		if pos, ok := characterIndex[name]; ok {
+			existing := &merged.Characters[pos]
+			if c.CurrentStatus != "" {
+				existing.CurrentStatus = c.CurrentStatus
+				existing.StateEvidence = c.StateEvidence
+			}
+			if existing.Gender == "" {
+				existing.Gender = c.Gender
+			}
+			if existing.Age == 0 {
+				existing.Age = c.Age
+			}
+			if existing.Appearance == "" {
+				existing.Appearance = c.Appearance
+			}
+			if existing.Personality == "" {
+				existing.Personality = c.Personality
+			}
+			if existing.Background == "" {
+				existing.Background = c.Background
+			}
+			continue
+		}
+		characterIndex[name] = len(merged.Characters)
+		merged.Characters = append(merged.Characters, c)
+	}
+	relationshipIndex := make(map[string]int, len(merged.Relationships)+len(next.Relationships))
+	for i, r := range merged.Relationships {
+		relationshipIndex[relationshipKey(r)] = i
+	}
+	for _, r := range next.Relationships {
+		key := relationshipKey(r)
+		// 仓库按 (source,target,relation_type) 唯一，忽略 operation；同键以后段为准（覆盖前段）。
+		if pos, ok := relationshipIndex[key]; ok {
+			merged.Relationships[pos] = r
+			continue
+		}
+		relationshipIndex[key] = len(merged.Relationships)
+		merged.Relationships = append(merged.Relationships, r)
+	}
+	return merged
+}
+
+// relationshipKey 与仓库去重键一致：source + target + relation_type（忽略 operation）。
+func relationshipKey(r RelationshipUpdate) string {
+	return strings.TrimSpace(r.Source) + "\x00" + strings.TrimSpace(r.Target) + "\x00" + strings.TrimSpace(r.RelationType)
 }

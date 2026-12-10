@@ -46,3 +46,28 @@ func TestCharacterAgentInjectsPriorRelationshipsAndClearsEmptyChapterChanges(t *
 		t.Fatalf("prompt = %#v", capture.users)
 	}
 }
+
+func TestMergeCharacterExtractionDedupesRelationshipsByRepoKey(t *testing.T) {
+	merged := CharacterExtraction{
+		Characters:    []CharacterUpdate{{Name: "林云", CurrentStatus: "第一段状态"}},
+		Relationships: []RelationshipUpdate{{Source: "林云", Target: "苏青", RelationType: "盟友", Operation: domain.RelationshipOperationUpsert, Evidence: "e1"}},
+	}
+	next := CharacterExtraction{
+		Characters: []CharacterUpdate{{Name: "林云", CurrentStatus: "第二段状态"}, {Name: "苏青", CurrentStatus: "在场"}},
+		Relationships: []RelationshipUpdate{
+			{Source: "林云", Target: "苏青", RelationType: "盟友", Operation: domain.RelationshipOperationRemove, Evidence: "e2"},
+		},
+	}
+	out := mergeCharacterExtraction(merged, next)
+	if len(out.Relationships) != 1 || out.Relationships[0].Operation != domain.RelationshipOperationRemove {
+		t.Fatalf("relationships = %#v, want single 'remove' (later wins)", out.Relationships)
+	}
+	if len(out.Characters) != 2 {
+		t.Fatalf("characters = %d, want 2", len(out.Characters))
+	}
+	for _, c := range out.Characters {
+		if c.Name == "林云" && c.CurrentStatus != "第二段状态" {
+			t.Fatalf("林云 status = %q, want later segment", c.CurrentStatus)
+		}
+	}
+}
