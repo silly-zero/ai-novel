@@ -14,6 +14,22 @@ func TestHasBlockingGeneratedContentIssuesForBatchAllowsShortNaturalSegment(t *t
 	}
 }
 
+func TestValidateGeneratedContentForBatchReportsConcreteIssues(t *testing.T) {
+	issues := ValidateGeneratedContentForBatch(strings.Repeat("文", 300))
+	if len(issues) != 1 || issues[0].Code != "content_too_short" {
+		t.Fatalf("issues = %#v, want only content_too_short", issues)
+	}
+
+	issues = ValidateGeneratedContentForBatch(strings.Repeat("文", 300) + "【场景卡】")
+	if len(issues) != 2 || issues[0].Code != "prompt_label_leak" || issues[1].Code != "content_too_short" {
+		t.Fatalf("issues = %#v, want safety issue before length issue", issues)
+	}
+
+	if issues := ValidateGeneratedContentForBatch(strings.Repeat("文", 1000)); len(issues) != 0 {
+		t.Fatalf("issues = %#v, want none", issues)
+	}
+}
+
 func TestHasBlockingGeneratedContentIssuesIgnoresOnlyExcessLength(t *testing.T) {
 	if HasBlockingGeneratedContentIssues(strings.Repeat("文", 4001)) {
 		t.Fatal("excess-length-only issue was treated as blocking")

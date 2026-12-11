@@ -20,7 +20,8 @@ func (s *entGenerationChapterStore) SaveEvent(
 	generationID string,
 	contents []string,
 ) ([]int, error) {
-	if len(targets) < 2 || len(targets) > 3 || len(contents) != len(targets) {
+	// 允许 1 章：连续批次中途失败时只保存已完成的章节。
+	if len(targets) < 1 || len(targets) > 3 || len(contents) != len(targets) {
 		return nil, errors.New("invalid event generation batch")
 	}
 	novelID := targets[0].NovelID

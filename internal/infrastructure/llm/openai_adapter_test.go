@@ -15,6 +15,8 @@ import (
 	einoopenai "github.com/cloudwego/eino-ext/components/model/openai"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+
+	modeldomain "github.com/ai-novel/studio/internal/domain/model"
 )
 
 type generateTestResult struct {
@@ -281,6 +283,37 @@ func TestOpenAIAdapterStreamGenerateCompletesOnEOF(t *testing.T) {
 	}
 	if content != "第一段第二段" {
 		t.Fatalf("content = %q, want %q", content, "第一段第二段")
+	}
+}
+
+func TestOpenAIAdapterStreamGenerateReportsTruncatedOutput(t *testing.T) {
+	truncated := schema.AssistantMessage("写到一半", nil)
+	truncated.ResponseMeta = &schema.ResponseMeta{FinishReason: "length"}
+	reader := schema.StreamReaderFromArray([]*schema.Message{truncated})
+	adapter := &OpenAIAdapter{chatModel: &adapterTestChatModel{stream: reader}}
+
+	var content string
+	err := adapter.StreamGenerate(context.Background(), "system", "user", func(chunk string) error {
+		content += chunk
+		return nil
+	})
+	if !errors.Is(err, modeldomain.ErrOutputTruncated) {
+		t.Fatalf("StreamGenerate() error = %v, want ErrOutputTruncated", err)
+	}
+	if content != "写到一半" {
+		t.Fatalf("content = %q, want delivered partial content", content)
+	}
+}
+
+func TestOpenAIAdapterStreamGenerateAcceptsStopFinishReason(t *testing.T) {
+	completed := schema.AssistantMessage("完整正文", nil)
+	completed.ResponseMeta = &schema.ResponseMeta{FinishReason: "stop"}
+	reader := schema.StreamReaderFromArray([]*schema.Message{completed})
+	adapter := &OpenAIAdapter{chatModel: &adapterTestChatModel{stream: reader}}
+
+	err := adapter.StreamGenerate(context.Background(), "system", "user", func(string) error { return nil })
+	if err != nil {
+		t.Fatalf("StreamGenerate() error = %v, want nil for stop finish reason", err)
 	}
 }
 

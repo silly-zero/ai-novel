@@ -132,10 +132,21 @@ func validateGeneratedContentSafety(content string) []GeneratedContentIssue {
 }
 
 func HasBlockingGeneratedContentIssuesForBatch(content string) bool {
-	if len([]rune(strings.TrimSpace(content))) < minBatchContentRunes {
-		return true
+	return len(ValidateGeneratedContentForBatch(content)) > 0
+}
+
+// ValidateGeneratedContentForBatch 返回连续批次单段草稿的全部阻断问题。
+// 安全问题优先返回，便于诊断日志直接给出可行动的原因；长度不足放在最后。
+func ValidateGeneratedContentForBatch(content string) []GeneratedContentIssue {
+	issues := validateGeneratedContentSafety(content)
+	wordCount := len([]rune(strings.TrimSpace(content)))
+	if wordCount < minBatchContentRunes {
+		issues = append(issues, GeneratedContentIssue{
+			Code:    "content_too_short",
+			Message: fmt.Sprintf("连续情节字数不达标：当前约 %d 字。请补写到至少 %d 字。", wordCount, minBatchContentRunes),
+		})
 	}
-	return len(validateGeneratedContentSafety(content)) > 0
+	return issues
 }
 
 func HasContinuousRestartSignals(content string) bool {
@@ -151,6 +162,7 @@ func HasContinuousRestartSignals(content string) bool {
 	}
 	return matches >= 3
 }
+
 // nonLengthBlockingIssues 过滤掉“字数超标”问题：超长由自动拆章处理，不触发删减重写；
 // 字数不足、重复、编码等其它问题仍照常阻断。
 func nonLengthBlockingIssues(issues []GeneratedContentIssue) []GeneratedContentIssue {

@@ -2,7 +2,13 @@ package agents
 
 import (
 	"context"
+
+	modeldomain "github.com/ai-novel/studio/internal/domain/model"
 )
+
+// ErrModelOutputTruncated 表示模型因 max_tokens 等原因提前结束输出（finish_reason=length）。
+// 调用方通常应将其视为“可续写/可重试”，而不是正常完成。
+var ErrModelOutputTruncated = modeldomain.ErrOutputTruncated
 
 type JSONObjectGenerator interface {
 	GenerateJSONObject(

@@ -17,6 +17,8 @@ import (
 	"github.com/cloudwego/eino-ext/components/model/openai"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+
+	modeldomain "github.com/ai-novel/studio/internal/domain/model"
 )
 
 // OpenAIAdapter 将 Eino 的 ChatModel 适配为领域层的 LLMService
@@ -345,6 +347,7 @@ func (a *OpenAIAdapter) streamGenerateAttempt(
 	}()
 
 	var pendingContent strings.Builder
+	finishReason := ""
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return result, ctxErr
@@ -352,6 +355,9 @@ func (a *OpenAIAdapter) streamGenerateAttempt(
 		msg, recvErr := sr.Recv()
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return result, ctxErr
+		}
+		if msg != nil && msg.ResponseMeta != nil && msg.ResponseMeta.FinishReason != "" {
+			finishReason = msg.ResponseMeta.FinishReason
 		}
 		if msg != nil && msg.Content != "" {
 			content := msg.Content
@@ -374,6 +380,11 @@ func (a *OpenAIAdapter) streamGenerateAttempt(
 		if errors.Is(recvErr, io.EOF) {
 			if !result.contentDelivered {
 				return result, &ModelResponseError{}
+			}
+			// finish_reason=length 表示模型因 max_tokens 提前截断，不能当作正常完成；
+			// 由上层决定补写或失败，避免把半句话正文当成完整章节保存。
+			if strings.EqualFold(finishReason, "length") {
+				return result, modeldomain.ErrOutputTruncated
 			}
 			return result, nil
 		}

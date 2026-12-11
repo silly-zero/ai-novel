@@ -408,6 +408,34 @@ func TestWriterRunReturnsStreamErrorWithoutReplacingDraft(t *testing.T) {
 	}
 }
 
+func TestWriterRunKeepsTruncatedDraftWithoutFailing(t *testing.T) {
+	llm := &writerTestLLM{
+		chunks:    []string{"写到一半"},
+		streamErr: ErrModelOutputTruncated,
+	}
+	writer := NewWriterAgent(llm)
+	state := &GenerationState{
+		SceneCard: "场景",
+		Context:   "背景",
+		Draft:     "旧草稿",
+		Critique:  "修改意见",
+	}
+
+	got, err := writer.Run(context.Background(), state)
+	if err != nil {
+		t.Fatalf("Run() error = %v, want nil for truncation", err)
+	}
+	if got.Draft != "写到一半" {
+		t.Fatalf("Draft = %q, want partial truncated draft", got.Draft)
+	}
+	if !got.OutputTruncated {
+		t.Fatal("OutputTruncated = false, want true")
+	}
+	if got.Critique != "" {
+		t.Fatalf("Critique = %q, want cleared after writer ran", got.Critique)
+	}
+}
+
 func TestWriterRunReturnsCanceledContextWithoutReplacingDraft(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

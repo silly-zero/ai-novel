@@ -142,6 +142,7 @@ type GenerationState struct {
 	PreviousContinuity         ContinuityPacket             // 上一章的结构化接力状态
 	PreviousChapterTail        string                       // 上一章或上一段的结尾原文，仅用于本次生成提示
 	Draft                      string                       // 主笔生成的草稿
+	OutputTruncated            bool                         // 主笔输出因 max_tokens 被截断，Draft 可能不完整
 	Critique                   string                       // 审查员的修改意见
 	Continuity                 ContinuityPacket             // 当前草稿对应的结构化接力状态
 	ContinuityExtractionFailed bool                         `json:"-"` // 本次接力提取失败，允许保存正文但不提供接力包

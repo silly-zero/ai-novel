@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -68,6 +69,14 @@ func (w *WriterAgent) Run(ctx context.Context, state *GenerationState) (*Generat
 		return nil
 	})
 	if err != nil {
+		// 截断不算致命错误：保留已流出的部分草稿并打标，交给上层决定重写还是保存；
+		// 其它失败保持原草稿不变。
+		if errors.Is(err, ErrModelOutputTruncated) {
+			state.Draft = fullDraft.String()
+			state.OutputTruncated = true
+			state.Critique = ""
+			return state, nil
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return state, fmt.Errorf("writer agent stream canceled: %w", ctxErr)
 		}
@@ -79,6 +88,7 @@ func (w *WriterAgent) Run(ctx context.Context, state *GenerationState) (*Generat
 
 	// 4. 更新状态机中的 Draft 字段
 	state.Draft = fullDraft.String()
+	state.OutputTruncated = false
 	state.ContractAssessment = ChapterContractAssessment{}
 	state.ContinuityAssessment = ContinuityAssessment{}
 	state.CanonAssessment = nil

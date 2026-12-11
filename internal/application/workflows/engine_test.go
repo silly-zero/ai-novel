@@ -31,6 +31,8 @@ type workflowLLMFake struct {
 	passOn               int
 	reviewProtocolFailOn int
 	draft                string
+	drafts               []string
+	truncatedCalls       map[int]bool
 }
 
 func (f *workflowLLMFake) Generate(_ context.Context, systemPrompt, _ string) (string, error) {
@@ -66,9 +68,20 @@ func (f *workflowLLMFake) StreamGenerate(
 ) error {
 	f.streamCalls++
 	draft := f.draft
+	if len(f.drafts) > 0 {
+		index := f.streamCalls - 1
+		if index >= len(f.drafts) {
+			index = len(f.drafts) - 1
+		}
+		draft = f.drafts[index]
+	}
 	if draft == "" {
 		core := "主角完成了调查目标。主角找到了关键线索。他决定继续追查。"
 		draft = core + strings.Repeat("文", 2500-len([]rune(core)))
+	}
+	if f.truncatedCalls != nil && f.truncatedCalls[f.streamCalls] {
+		_ = onChunk(draft)
+		return agents.ErrModelOutputTruncated
 	}
 	return onChunk(draft)
 }
@@ -123,8 +136,103 @@ func TestRunContinuousSegmentRejectsBlockingDraftIssue(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "content failed validation") {
 		t.Fatalf("RunContinuousSegment error = %v, want validation error", err)
 	}
+	var coder interface{ SafeDiagnosticCode() string }
+	if !errors.As(err, &coder) || coder.SafeDiagnosticCode() != "prompt_label_leak" {
+		t.Fatalf("error = %#v, want prompt_label_leak diagnostic code", err)
+	}
 	if finalState == nil || finalState.Draft == "" {
 		t.Fatalf("final state = %#v", finalState)
+	}
+	if llm.streamCalls != 1 {
+		t.Fatalf("streamCalls = %d, want no retry for non-length issue", llm.streamCalls)
+	}
+}
+
+func TestRunContinuousSegmentRetriesTruncatedDraftOnce(t *testing.T) {
+	llm := &workflowLLMFake{drafts: []string{
+		strings.Repeat("文", 300),
+		strings.Repeat("文", 1200),
+	}}
+	engine := newReviewerLoopEngine(t, llm)
+	state := &agents.GenerationState{
+		EventChapterCount: 3,
+		EventSegmentIndex: 2,
+	}
+
+	finalState, err := engine.RunContinuousSegment(context.Background(), state)
+	if err != nil {
+		t.Fatalf("RunContinuousSegment returned error: %v", err)
+	}
+	if finalState == nil || len([]rune(finalState.Draft)) != 1200 {
+		t.Fatalf("final state = %#v", finalState)
+	}
+	if llm.streamCalls != 2 {
+		t.Fatalf("streamCalls = %d, want one retry", llm.streamCalls)
+	}
+}
+
+func TestRunContinuousSegmentReportsContentTooShortAfterRetry(t *testing.T) {
+	llm := &workflowLLMFake{drafts: []string{
+		strings.Repeat("文", 300),
+		strings.Repeat("文", 400),
+	}}
+	engine := newReviewerLoopEngine(t, llm)
+	state := &agents.GenerationState{
+		EventChapterCount: 3,
+		EventSegmentIndex: 2,
+	}
+
+	_, err := engine.RunContinuousSegment(context.Background(), state)
+	var coder interface{ SafeDiagnosticCode() string }
+	if err == nil || !errors.As(err, &coder) || coder.SafeDiagnosticCode() != "content_too_short" {
+		t.Fatalf("error = %#v, want content_too_short diagnostic code", err)
+	}
+	if llm.streamCalls != 2 {
+		t.Fatalf("streamCalls = %d, want exactly one retry", llm.streamCalls)
+	}
+}
+
+func TestRunContinuousSegmentRetriesTruncatedOutput(t *testing.T) {
+	llm := &workflowLLMFake{
+		drafts:         []string{strings.Repeat("文", 3000), strings.Repeat("文", 2600)},
+		truncatedCalls: map[int]bool{1: true},
+	}
+	engine := newReviewerLoopEngine(t, llm)
+	state := &agents.GenerationState{
+		EventChapterCount: 3,
+		EventSegmentIndex: 2,
+	}
+
+	finalState, err := engine.RunContinuousSegment(context.Background(), state)
+	if err != nil {
+		t.Fatalf("RunContinuousSegment returned error: %v", err)
+	}
+	if finalState == nil || len([]rune(finalState.Draft)) != 2600 {
+		t.Fatalf("final state = %#v, want rewritten draft", finalState)
+	}
+	if llm.streamCalls != 2 {
+		t.Fatalf("streamCalls = %d, want one rewrite after truncation", llm.streamCalls)
+	}
+}
+
+func TestRunContinuousSegmentFailsWhenTruncatedDraftUnusable(t *testing.T) {
+	llm := &workflowLLMFake{
+		drafts:         []string{strings.Repeat("文", 300), strings.Repeat("文", 300)},
+		truncatedCalls: map[int]bool{1: true, 2: true},
+	}
+	engine := newReviewerLoopEngine(t, llm)
+	state := &agents.GenerationState{
+		EventChapterCount: 3,
+		EventSegmentIndex: 2,
+	}
+
+	_, err := engine.RunContinuousSegment(context.Background(), state)
+	var coder interface{ SafeDiagnosticCode() string }
+	if err == nil || !errors.As(err, &coder) || coder.SafeDiagnosticCode() != "content_too_short" {
+		t.Fatalf("error = %#v, want content_too_short diagnostic code", err)
+	}
+	if llm.streamCalls != 2 {
+		t.Fatalf("streamCalls = %d, want exactly one rewrite attempt", llm.streamCalls)
 	}
 }
 

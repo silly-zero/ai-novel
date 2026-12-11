@@ -25,6 +25,32 @@ const (
 
 var ErrReviewRetryLimit = errors.New("review retry limit reached")
 
+// batchContentValidationError 携带连续批次草稿的具体校验问题码，
+// 供诊断日志直接输出 issue_code，而不是笼统的 generation_failed。
+type batchContentValidationError struct {
+	code string
+}
+
+func (e *batchContentValidationError) Error() string {
+	return "continuous segment content failed validation"
+}
+
+func (e *batchContentValidationError) SafeDiagnosticCode() string {
+	return e.code
+}
+
+// batchRetryableContentIssues 返回不可重试的安全问题码；
+// 仅剩 content_too_short 时视为模型截断，可自动补写一次。
+func batchRetryableContentIssues(issues []agents.GeneratedContentIssue) (blockingCode string, retryable bool) {
+	retryable = len(issues) > 0
+	for _, issue := range issues {
+		if issue.Code != "content_too_short" {
+			return issue.Code, false
+		}
+	}
+	return "", retryable
+}
+
 type reviewRetryLimitError struct {
 	reviewArea string
 }
@@ -270,17 +296,82 @@ func (e *WorkflowEngine) RunContinuousSegment(ctx context.Context, state *agents
 	if e.writer == nil {
 		return nil, errors.New("continuous segment writer is not initialized")
 	}
-	writerState, err := runWorkflowStage(ctx, state, WorkflowStageWriter, e.writer.Run)
-	if err != nil {
-		return nil, fmt.Errorf("continuous segment generation failed: %w", err)
+	writerState, runErr := runWorkflowStage(ctx, state, WorkflowStageWriter, e.writer.Run)
+	if runErr != nil {
+		return nil, fmt.Errorf("continuous segment generation failed: %w", runErr)
 	}
 	if writerState == nil || strings.TrimSpace(writerState.Draft) == "" {
 		return writerState, errors.New("continuous segment draft is empty")
 	}
-	if agents.HasBlockingGeneratedContentIssuesForBatch(writerState.Draft) {
-		return writerState, fmt.Errorf("continuous segment content failed validation")
+	truncated := writerState.OutputTruncated
+
+	issues := agents.ValidateGeneratedContentForBatch(writerState.Draft)
+	if len(issues) == 0 && !truncated {
+		return writerState, nil
 	}
-	return writerState, nil
+	blockingCode := ""
+	if len(issues) > 0 {
+		code, retryable := batchRetryableContentIssues(issues)
+		if !retryable {
+			// 安全问题（标签泄漏、重复段落等）不重试，直接失败。
+			return writerState, &batchContentValidationError{code: code}
+		}
+		blockingCode = code
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return writerState, ctxErr
+	}
+
+	// 截断或仅字数不足时自动重写一次：避免整批因一段被截断而作废。
+	if writerState.StreamSink != nil {
+		critique := "上一版草稿疑似被截断，正在重写完整段落"
+		if truncated {
+			critique = "上一版正文触及长度上限被截断，正在重写本章"
+		}
+		if err := writerState.StreamSink(ctx, agents.GenerationStreamEvent{
+			Type:       agents.GenerationStreamEventRetry,
+			RetryCount: 1,
+			Critique:   critique,
+		}); err != nil {
+			return writerState, err
+		}
+	}
+	retryState := *writerState
+	retryState.OutputTruncated = false
+	if truncated {
+		retryState.Critique = fmt.Sprintf(
+			"上一版正文已写约 %d 字，在达到长度上限时被截断，结尾不完整。请重新撰写完整本章：保留已经发生的情节与人物状态，压缩冗余描写，确保在字数上限内写到自然收束，不要把场景停在半句话。",
+			len([]rune(strings.TrimSpace(writerState.Draft))),
+		)
+	} else {
+		retryState.Critique = fmt.Sprintf(
+			"上一版草稿只有约 %d 字，疑似在生成中途被截断。请重新撰写完整本章正文：保持已写情节走向，确保场景完整、推进充分，并写到自然段落结尾。",
+			len([]rune(strings.TrimSpace(writerState.Draft))),
+		)
+	}
+	retriedState, retryErr := runWorkflowStage(ctx, &retryState, WorkflowStageWriter, e.writer.Run)
+	if retryErr != nil {
+		return nil, fmt.Errorf("continuous segment generation failed: %w", retryErr)
+	}
+	if retriedState != nil && strings.TrimSpace(retriedState.Draft) != "" {
+		retriedIssues := agents.ValidateGeneratedContentForBatch(retriedState.Draft)
+		if len(retriedIssues) == 0 {
+			// 重写后内容通过校验；即使仍被截断（结尾略欠完整），也优先保住整批。
+			return retriedState, nil
+		}
+		if code, retryable := batchRetryableContentIssues(retriedIssues); retryable {
+			if code != "" {
+				blockingCode = code
+			}
+		} else {
+			blockingCode = retriedIssues[0].Code
+		}
+		writerState = retriedState
+	}
+	if blockingCode == "" {
+		blockingCode = "content_too_short"
+	}
+	return writerState, &batchContentValidationError{code: blockingCode}
 }
 func (e *WorkflowEngine) PrepareOutline(ctx context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
 	if e.architect == nil {

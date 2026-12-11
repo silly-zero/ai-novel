@@ -112,6 +112,9 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	previousContinuity := targets[0].PreviousContinuity
 	previousChapterTail := targets[0].PreviousChapterTail
 	chapters := make([]string, 0, chapterCount)
+	// partialErr 记录批次中途失败的原因：已完成的章节仍会落库，避免整批作废。
+	var partialErr error
+	failedChapterIndex := 0
 	var preparedBase *agents.GenerationState
 	for index := range targets {
 		segmentState := &agents.GenerationState{
@@ -209,7 +212,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 						return
 					}
 				} else if event.Type == agents.GenerationStreamEventRetry {
-					if err := sse.send("retry", map[string]any{"retry_count": event.RetryCount}); err != nil {
+					if err := sse.send("retry", map[string]any{"retry_count": event.RetryCount, "critique": event.Critique}); err != nil {
 						cancel(err)
 						return
 					}
@@ -233,26 +236,58 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 				runErr = errors.New("continuous segment generated no usable draft")
 			}
 			logGenerationDiagnostic(generationID, "chapter_generation", "error", publicErrorCode(runErr), runErr)
-			sendGenerationError(sse, generationID, runErr)
-			return
+			partialErr = runErr
+			failedChapterIndex = prepared.ChapterIndex
+			break
 		}
 		chapters = append(chapters, strings.TrimSpace(finalState.Draft))
 		if !previousContinuity.IsEmpty() && agents.HasContinuousRestartSignals(chapters[len(chapters)-1]) {
-			sendGenerationError(sse, generationID, errors.New("continuous segment restarted an earlier timeline"))
-			return
+			// 回退时间线的那一章不可用：丢弃后再结束批次，只保留此前的章节。
+			chapters = chapters[:len(chapters)-1]
+			partialErr = errors.New("continuous segment restarted an earlier timeline")
+			failedChapterIndex = prepared.ChapterIndex
+			break
 		}
 		previousContinuity = agents.DeriveBatchContinuity(chapters[len(chapters)-1])
 		previousChapterTail = lastRunes(chapters[len(chapters)-1], maxPreviousChapterTailRunes)
 	}
 
+	// 批次中途失败时，若已有完成章节则只保存这些章节，并以部分成功的终态告知前端。
+	if partialErr != nil && len(chapters) == 0 {
+		_ = sse.terminal(generationResult{
+			GenerationID: generationID,
+			Status:       generationStatusError,
+			Message:      fmt.Sprintf("第 %d 章生成失败，请重试", failedChapterIndex),
+			ErrorCode:    publicErrorCode(partialErr),
+		})
+		return
+	}
+
 	finalChapters := chapters
+	savedTargets := targets[:len(chapters)]
 	store, ok := s.chapterStore.(eventGenerationChapterStore)
 	if !ok {
 		sendGenerationError(sse, generationID, errors.New("event persistence is not configured"))
 		return
 	}
-	chapterIDs, saveErr := store.SaveEvent(generationCtx, targets, generationID, finalChapters)
+	// 部分保存时 generationCtx 可能已超时/取消，改用独立上下文，确保已完成章节能落库。
+	saveCtx := generationCtx
+	saveCancel := func() {}
+	if partialErr != nil {
+		saveCtx, saveCancel = context.WithTimeout(s.lifecycleCtx, 30*time.Second)
+	}
+	chapterIDs, saveErr := store.SaveEvent(saveCtx, savedTargets, generationID, finalChapters)
+	saveCancel()
 	if saveErr != nil {
+		if partialErr != nil {
+			_ = sse.terminal(generationResult{
+				GenerationID: generationID,
+				Status:       generationStatusError,
+				Message:      fmt.Sprintf("第 %d 章生成失败，已完成章节也未能保存", failedChapterIndex),
+				ErrorCode:    publicErrorCode(partialErr),
+			})
+			return
+		}
 		sendGenerationError(sse, generationID, saveErr)
 		return
 	}
@@ -263,7 +298,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			GenerationID:               generationID,
 			NovelID:                    strconv.Itoa(novelID),
 			ChapterID:                  ids[index],
-			ChapterIndex:               targets[index].Order,
+			ChapterIndex:               savedTargets[index].Order,
 			Draft:                      finalChapters[index],
 			ContinuityExtractionFailed: true,
 		}
@@ -274,6 +309,21 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		if derivedErr != nil {
 			logGenerationDiagnostic(generationID, "derived_processing", "error", "derived_processing_failed", derivedErr)
 		}
+	}
+	if partialErr != nil {
+		// 已保存部分章节，但批次未完成：用 error 终态 + chapter_ids 让前端保留正文并提示续写。
+		if err := sse.terminal(generationResult{
+			GenerationID: generationID,
+			Status:       generationStatusError,
+			Message:      fmt.Sprintf("第 %d 章生成失败，已保存前 %d 章；可重试继续后续章节", failedChapterIndex, len(ids)),
+			ErrorCode:    publicErrorCode(partialErr),
+			ChapterID:    ids[0],
+			ChapterIDs:   ids,
+			Persisted:    true,
+		}); err != nil {
+			logGenerationDiagnostic(generationID, "terminal_delivery", "error", "terminal_delivery_failed", nil)
+		}
+		return
 	}
 	if err := sse.terminal(generationResult{
 		GenerationID: generationID,
