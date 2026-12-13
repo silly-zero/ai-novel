@@ -302,7 +302,14 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			Draft:                      finalChapters[index],
 			ContinuityExtractionFailed: true,
 		}
-		publishErr := s.engine.PublishChapterGenerated(generationCtx, chapterState)
+		// 与保存一致：批次中途失败时 generationCtx 可能已失效，改用独立上下文发布事件。
+		publishCtx := generationCtx
+		publishCancel := func() {}
+		if partialErr != nil {
+			publishCtx, publishCancel = context.WithTimeout(s.lifecycleCtx, 30*time.Second)
+		}
+		publishErr := s.engine.PublishChapterGenerated(publishCtx, chapterState)
+		publishCancel()
 		statusCtx, statusCancel := context.WithTimeout(s.lifecycleCtx, 10*time.Second)
 		derivedErr := s.finalizeDerivedAfterPublish(statusCtx, chapterID, generationID, publishErr)
 		statusCancel()

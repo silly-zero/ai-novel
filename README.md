@@ -103,7 +103,8 @@ ai-novel/
        api_key: "your-api-key"
        base_url: "https://open.bigmodel.cn/api/paas/v4/"
        model: "glm-4.5-air"
-       max_tokens: 2048
+       # 单章正文目标 2500–5000 字中文，约需 4000–8000 tokens；设得过低会导致输出被截断。
+       max_tokens: 8192
        timeout: "5m"
      reviewer:
        # 可选；留空时复用 chat.model，并继承同一 endpoint、凭据、token 上限与 timeout。

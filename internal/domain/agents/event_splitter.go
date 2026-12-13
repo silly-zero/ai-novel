@@ -12,7 +12,8 @@ const (
 	maxEventChapterRunes    = 4000
 )
 
-func SplitEventDraft(draft string, chapterCount int) ([]string, error) {	if chapterCount < 2 || chapterCount > 3 {
+func SplitEventDraft(draft string, chapterCount int) ([]string, error) {
+	if chapterCount < 2 || chapterCount > 3 {
 		return nil, fmt.Errorf("event chapter count must be between 2 and 3")
 	}
 	text := strings.TrimSpace(draft)

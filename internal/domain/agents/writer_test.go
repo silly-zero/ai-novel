@@ -118,6 +118,19 @@ func TestGenerationContextPromptMarksBlankValuesMissing(t *testing.T) {
 	}
 }
 
+func TestGenerationContextPromptInjectsMainlineBeatOnlyOnce(t *testing.T) {
+	prompt := generationContextPrompt(&GenerationState{
+		ChapterIndex: 4,
+		MainlineBeat: MainlineEventBeat{
+			ChapterIndex: 4,
+			CurrentEvent: "主角找到血书",
+		},
+	})
+	if count := strings.Count(prompt, "【当前章节主线锚点"); count != 1 {
+		t.Fatalf("mainline beat appears %d times, want exactly 1: %s", count, prompt)
+	}
+}
+
 func TestWriterRunDeliversTokensInOrder(t *testing.T) {
 	var tokens []string
 	writer := NewWriterAgent(&writerTestLLM{chunks: []string{"第一段", "第二段", "第三段"}})
