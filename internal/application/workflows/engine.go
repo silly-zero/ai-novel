@@ -178,7 +178,32 @@ func NewWorkflowEngine(
 	_ = g.AddEdge("plot", "director")
 	_ = g.AddEdge("director", "librarian")
 	_ = g.AddEdge("librarian", "writer")
-	_ = g.AddEdge("writer", "reviewer")
+
+	// writer 之后先处理“输出被截断”：直接带针对性意见重写一次，
+	// 而不是让 Reviewer 按字数不足反复打回，白白多跑几轮模型调用。
+	_ = g.AddBranch("writer", compose.NewGraphBranch(func(ctx context.Context, state *agents.GenerationState) (string, error) {
+		if !state.OutputTruncated || state.TruncationRewrites >= 1 {
+			return "reviewer", nil
+		}
+		state.TruncationRewrites++
+		state.Critique = fmt.Sprintf(
+			"上一版正文在约 %d 字处触及输出长度上限被截断，结尾不完整。请重新撰写完整本章：保留已发生的情节与人物状态，压缩冗余描写和重复叙述，确保在长度上限内写到自然收束，不要把场景停在半句话。",
+			len([]rune(strings.TrimSpace(state.Draft))),
+		)
+		if state.StreamSink != nil {
+			if err := state.StreamSink(ctx, agents.GenerationStreamEvent{
+				Type:       agents.GenerationStreamEventRetry,
+				RetryCount: state.TruncationRewrites,
+				Critique:   "上一版正文触及长度上限被截断，正在重写本章",
+			}); err != nil {
+				return "", fmt.Errorf("deliver truncation rewrite: %w", err)
+			}
+		}
+		return "writer", nil
+	}, map[string]bool{
+		"writer":   true,
+		"reviewer": true,
+	}))
 
 	// 4. 定义条件分支 (Branch) - Actor-Critic 审查闭环
 	// Reviewer 节点执行完毕后，进入此分支判断

@@ -86,6 +86,15 @@ type generationTestEngine struct {
 	run     func(context.Context, *agents.GenerationState) (*agents.GenerationState, error)
 	publish func(context.Context, *agents.GenerationState) error
 	extract func(context.Context, *agents.GenerationState) (*agents.GenerationState, error)
+	segment func(context.Context, *agents.GenerationState) (*agents.GenerationState, error)
+}
+
+// RunContinuousSegment 让 fake 同时满足 continuousSegmentEngine，供 generate-event 用例使用。
+func (e *generationTestEngine) RunContinuousSegment(ctx context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+	if e.segment != nil {
+		return e.segment(ctx, state)
+	}
+	return state, nil
 }
 
 type generationChapterStoreFake struct {

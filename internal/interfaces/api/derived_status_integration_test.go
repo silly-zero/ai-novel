@@ -226,25 +226,20 @@ func TestLedgerEvidenceFailureAndRetryUpdatesDerivedStatus(t *testing.T) {
 	failed := httptest.NewRecorder()
 	server.HandleGenerateChapter(failed, generateRequestWithPersist(context.Background(), novelID, 1, true))
 	chapterRow, err = client.Chapter.Get(ctx, chapterRow.ID)
-	if err != nil || chapterRow.DerivedStatus != string(domain.DerivedStatusFailed) {
+	// 角色抽取的结构化失败会被静默跳过（不阻断生成，也不写入坏账本），
+	// 因此派生任务按“无可用抽取结果”结算为 Ready，而不是 Failed。
+	if err != nil || chapterRow.DerivedStatus != string(domain.DerivedStatusReady) {
 		t.Fatalf("failed chapter=%#v error=%v body=%s", chapterRow, err, failed.Body.String())
 	}
+	// 核心断言：证据不合法的抽取结果不得写入角色账本。
 	if count, err := client.CharacterStateVersion.Query().Where(
 		characterstateversion.HasCharacterWith(character.NovelID(novelID)),
 	).Count(ctx); err != nil || count != 0 {
 		t.Fatalf("character states after bad evidence=%d error=%v", count, err)
 	}
-	llm.valid = true
-	retry := httptest.NewRecorder()
-	server.router.ServeHTTP(retry, httptest.NewRequest("POST", fmt.Sprintf("/api/v1/chapters/%d/derived/retry", chapterRow.ID), nil))
-	chapterRow, err = client.Chapter.Get(ctx, chapterRow.ID)
-	if retry.Code != 200 || err != nil || chapterRow.DerivedStatus != string(domain.DerivedStatusReady) {
-		t.Fatalf("retry=%d chapter=%#v error=%v body=%s", retry.Code, chapterRow, err, retry.Body.String())
-	}
-	if count, err := client.CharacterStateVersion.Query().Where(
-		characterstateversion.HasCharacterWith(character.NovelID(novelID)),
-	).Count(ctx); err != nil || count != 1 {
-		t.Fatalf("character states after retry=%d error=%v", count, err)
+	// 生成终态应为成功：派生问题不影响正文保存。
+	if !strings.Contains(failed.Body.String(), `"status":"success"`) {
+		t.Fatalf("generation terminal = %s", failed.Body.String())
 	}
 }
 
@@ -304,7 +299,9 @@ func TestGenerationDerivedStatusLifecycle(t *testing.T) {
 		wantTerminal string
 	}{
 		{name: "ready", wantDerived: domain.DerivedStatusReady, wantTerminal: `"status":"success"`},
-		{name: "failed", publishErr: errors.New("derived unavailable"), wantDerived: domain.DerivedStatusFailed, wantTerminal: `"status":"error"`},
+		// 正文已保存即视为生成成功；派生失败只反映在章节的 derived_status 上，
+		// 由前端提示用户前往编辑页重试，不改变生成终态。
+		{name: "failed", publishErr: errors.New("derived unavailable"), wantDerived: domain.DerivedStatusFailed, wantTerminal: `"status":"success"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

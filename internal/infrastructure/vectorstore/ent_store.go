@@ -38,6 +38,13 @@ func chapterBoundaryPredicate(metadataColumn string, beforeChapterIndex int) *sq
 	})
 }
 
+// memoryChapterIDPredicate 在库内按 JSONB metadata.chapter_id 过滤。
+func memoryChapterIDPredicate(metadataColumn, chapterID string) *sql.Predicate {
+	return sql.P(func(builder *sql.Builder) {
+		builder.WriteString(fmt.Sprintf("%s->>'chapter_id' = ", metadataColumn)).Arg(chapterID)
+	})
+}
+
 func (s *EntVectorStore) Add(ctx context.Context, entries []*memory.MemoryEntry) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -83,14 +90,17 @@ func (s *EntVectorStore) Add(ctx context.Context, entries []*memory.MemoryEntry)
 }
 
 func (s *EntVectorStore) MarkChapterStale(ctx context.Context, novelID, chapterID string) error {
-	rows, err := s.client.MemoryEntry.Query().Where(memoryentry.NovelID(novelID)).All(ctx)
+	// 在库内按 JSONB 过滤，避免把整本小说的记忆条目读进内存再筛。
+	rows, err := s.client.MemoryEntry.Query().Where(
+		memoryentry.NovelID(novelID),
+		predicate.MemoryEntry(func(selector *sql.Selector) {
+			selector.Where(memoryChapterIDPredicate(selector.C(memoryentry.FieldMetadata), chapterID))
+		}),
+	).All(ctx)
 	if err != nil {
 		return fmt.Errorf("query chapter memories: %w", err)
 	}
 	for _, row := range rows {
-		if row.Metadata == nil || row.Metadata["chapter_id"] != chapterID {
-			continue
-		}
 		metadata := make(map[string]any, len(row.Metadata)+1)
 		for key, value := range row.Metadata {
 			metadata[key] = value

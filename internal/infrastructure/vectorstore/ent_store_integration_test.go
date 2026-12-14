@@ -107,3 +107,54 @@ func TestEntVectorStoreSearchFiltersChapterBoundaryBeforeLimit(t *testing.T) {
 		t.Fatalf("deduped memory count = %d, error=%v", count, err)
 	}
 }
+
+func TestEntVectorStoreMarkChapterStaleFiltersByChapterIDInDatabase(t *testing.T) {
+	dsn := os.Getenv("AI_NOVEL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("AI_NOVEL_TEST_POSTGRES_DSN is not set")
+	}
+	client, err := ent.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	if err := client.Schema.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	novelID := fmt.Sprintf("vector-stale-test-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = client.MemoryEntry.Delete().Where(memoryentry.NovelID(novelID)).Exec(context.Background())
+	})
+
+	store := NewEntVectorStore(client)
+	entries := []*memory.MemoryEntry{
+		{NovelID: novelID, Content: "target-a", Metadata: map[string]any{"chapter_id": "11", "chapter_status": "Draft"}, Embedding: []float32{1, 0}},
+		{NovelID: novelID, Content: "target-b", Metadata: map[string]any{"chapter_id": "11", "chapter_status": "Draft"}, Embedding: []float32{1, 0}},
+		{NovelID: novelID, Content: "other-chapter", Metadata: map[string]any{"chapter_id": "12", "chapter_status": "Draft"}, Embedding: []float32{1, 0}},
+		{NovelID: novelID, Content: "no-chapter", Metadata: map[string]any{"chapter_status": "Draft"}, Embedding: []float32{1, 0}},
+	}
+	if err := store.Add(ctx, entries); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.MarkChapterStale(ctx, novelID, "11"); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := client.MemoryEntry.Query().Where(memoryentry.NovelID(novelID)).All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := make(map[string]any, len(rows))
+	for _, row := range rows {
+		status[row.Content] = row.Metadata["chapter_status"]
+	}
+	// 只应更新 chapter_id=11 的两条；其它章节与缺失 chapter_id 的条目保持原状。
+	if status["target-a"] != "Stale" || status["target-b"] != "Stale" {
+		t.Fatalf("target entries not marked stale: %#v", status)
+	}
+	if status["other-chapter"] != "Draft" || status["no-chapter"] != "Draft" {
+		t.Fatalf("non-target entries were modified: %#v", status)
+	}
+}

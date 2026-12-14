@@ -225,7 +225,8 @@ func TestGenerationRewriteMarksFollowingStale(t *testing.T) {
 	target.NovelID = novelRow.ID
 	target.NovelUpdatedAt = novelCurrent.UpdatedAt
 	state := &agents.GenerationState{
-		NovelID: fmt.Sprintf("%d", novelRow.ID), ChapterID: fmt.Sprintf("%d", chapters[1].ID), ChapterIndex: 1,
+		GenerationID: "rewrite-stale-generation",
+		NovelID:      fmt.Sprintf("%d", novelRow.ID), ChapterID: fmt.Sprintf("%d", chapters[1].ID), ChapterIndex: 1,
 		Draft: validGeneratedContent(), Continuity: agents.ContinuityPacket{LastBeat: "文", OpenLoops: []string{}, NextAction: "文"}, IsApproved: true,
 	}
 	if _, err := (&entGenerationChapterStore{client: client}).Save(ctx, target, state); err != nil {

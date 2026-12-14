@@ -252,6 +252,58 @@ func TestRunChapterGenerationSoftApprovesReviewerProtocolFailure(t *testing.T) {
 	}
 }
 
+func TestRunChapterGenerationRewritesTruncatedDraftBeforeReview(t *testing.T) {
+	llm := &workflowLLMFake{
+		drafts:         []string{strings.Repeat("文", 3000), strings.Repeat("文", 2600)},
+		truncatedCalls: map[int]bool{1: true},
+		passOn:         1,
+	}
+	engine := newReviewerLoopEngine(t, llm)
+	state := &agents.GenerationState{
+		FullOutline:  "第1章：主角出发",
+		ChapterIndex: 1,
+	}
+
+	finalState, err := engine.RunChapterGeneration(context.Background(), state)
+	if err != nil {
+		t.Fatalf("RunChapterGeneration returned error: %v", err)
+	}
+	if finalState == nil || !finalState.IsApproved {
+		t.Fatalf("final state = %#v, want approved after truncation rewrite", finalState)
+	}
+	if llm.streamCalls != 2 {
+		t.Fatalf("streamCalls = %d, want exactly one truncation rewrite", llm.streamCalls)
+	}
+	// 截断重写走的是 writer 分支，不占用 Reviewer 的 3 次重试预算。
+	if finalState.RetryCount != 0 {
+		t.Fatalf("RetryCount = %d, want 0 (truncation rewrite is separate)", finalState.RetryCount)
+	}
+	if llm.reviewCalls != 1 {
+		t.Fatalf("reviewCalls = %d, want 1 (review after rewrite)", llm.reviewCalls)
+	}
+}
+
+func TestRunChapterGenerationReviewerRunsOnceAfterRepeatedTruncation(t *testing.T) {
+	llm := &workflowLLMFake{
+		drafts:         []string{strings.Repeat("文", 3000), strings.Repeat("文", 2600)},
+		truncatedCalls: map[int]bool{1: true, 2: true},
+		passOn:         1,
+	}
+	engine := newReviewerLoopEngine(t, llm)
+	state := &agents.GenerationState{
+		FullOutline:  "第1章：主角出发",
+		ChapterIndex: 1,
+	}
+
+	if _, err := engine.RunChapterGeneration(context.Background(), state); err != nil {
+		t.Fatalf("RunChapterGeneration returned error: %v", err)
+	}
+	// 截断重写最多一次；第二次仍截断也交给 Reviewer，不再无限重写。
+	if llm.streamCalls != 2 {
+		t.Fatalf("streamCalls = %d, want at most one truncation rewrite", llm.streamCalls)
+	}
+}
+
 func TestRunChapterGenerationStopsAtInvalidStructuredOutline(t *testing.T) {
 	llm := &workflowLLMFake{}
 	engine := newReviewerLoopEngine(t, llm)
