@@ -118,6 +118,25 @@ func TestGenerationContextPromptMarksBlankValuesMissing(t *testing.T) {
 	}
 }
 
+func TestWriterRunInjectsCanonConstraints(t *testing.T) {
+	llm := &writerTestLLM{chunks: []string{"正文"}}
+	state := &GenerationState{
+		SceneCard: "场景",
+		Context:   "背景",
+		CanonConstraints: []CanonConstraint{
+			{Kind: "character", Subject: "苏醒", Statement: "右眼有疤"},
+		},
+	}
+	if _, err := NewWriterAgent(llm).Run(context.Background(), state); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"【冻结账本约束】", "苏醒", "右眼有疤"} {
+		if !strings.Contains(llm.userPrompt, want) {
+			t.Fatalf("writer prompt missing %q: %s", want, llm.userPrompt)
+		}
+	}
+}
+
 func TestGenerationContextPromptInjectsMainlineBeatOnlyOnce(t *testing.T) {
 	prompt := generationContextPrompt(&GenerationState{
 		ChapterIndex: 4,

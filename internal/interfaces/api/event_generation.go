@@ -115,6 +115,43 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	// partialErr 记录批次中途失败的原因：已完成的章节仍会落库，避免整批作废。
 	var partialErr error
 	failedChapterIndex := 0
+
+	// 批次上下文准备：复用单章路径的导演与图书管理员，为整批检索角色卡、世界观与记忆。
+	// 失败时回退到内置提示，绝不因为检索失败阻断生成。
+	batchSceneCard := "围绕同一情节连续推进当前段；从上一段结尾现场直接开始，不重新介绍已出现的人物、地点或能力。"
+	batchContext := "使用小说大纲、上一段结尾和既有正文事实，保持人物位置、动作和因果连续。"
+	var batchCanon []agents.CanonConstraint
+	if err := sse.send("stage", map[string]string{"stage": "context_preparation"}); err != nil {
+		return
+	}
+	prepCtx, prepCancel := context.WithTimeout(generationCtx, 90*time.Second)
+	preparedBatch, batchPrepErr := prepareBatchContext(
+		prepCtx,
+		s.engine,
+		generationID,
+		novelID,
+		idea,
+		outline,
+		request.EditorNotes,
+		request.ManualContext,
+		chapterCount,
+		targets[0],
+	)
+	prepCancel()
+	if batchPrepErr != nil {
+		if generationCtx.Err() == nil {
+			logGenerationDiagnostic(generationID, "context_preparation", "error", "context_preparation_failed", batchPrepErr)
+		}
+	} else if preparedBatch != nil {
+		if value := strings.TrimSpace(preparedBatch.Context); value != "" {
+			batchContext = value
+		}
+		if value := strings.TrimSpace(preparedBatch.SceneCard); value != "" {
+			batchSceneCard = value
+		}
+		batchCanon = preparedBatch.CanonConstraints
+	}
+
 	var preparedBase *agents.GenerationState
 	for index := range targets {
 		segmentState := &agents.GenerationState{
@@ -138,8 +175,9 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		if preparedBase == nil {
 			preparedBase = segmentState
 			preparedBase.Outline = outline
-			preparedBase.SceneCard = "围绕同一情节连续推进当前段；从上一段结尾现场直接开始，不重新介绍已出现的人物、地点或能力。"
-			preparedBase.Context = "使用小说大纲、上一段结尾和既有正文事实，保持人物位置、动作和因果连续。"
+			preparedBase.SceneCard = batchSceneCard
+			preparedBase.Context = batchContext
+			preparedBase.CanonConstraints = batchCanon
 		} else {
 			base := *preparedBase
 			preparedBase = &base
@@ -154,6 +192,9 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			preparedBase.MainlineBeat = agents.CurrentMainlineEventBeat(outline, targets[index].Order)
 			preparedBase.EventChapterCount = chapterCount
 			preparedBase.EventSegmentIndex = index + 1
+			preparedBase.SceneCard = batchSceneCard
+			preparedBase.Context = batchContext
+			preparedBase.CanonConstraints = batchCanon
 			preparedBase.Draft = ""
 			preparedBase.Critique = ""
 			preparedBase.RetryCount = 0
@@ -342,6 +383,43 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	}); err != nil {
 		logGenerationDiagnostic(generationID, "terminal_delivery", "error", "terminal_delivery_failed", nil)
 	}
+}
+
+// prepareBatchContext 为连续批次准备一次共享上下文：复用单章路径的
+// architect → plot → director → librarian 流程，产出场景卡、背景资料与冻结账本约束。
+// 只调用一次，整批复用；失败由调用方回退到内置提示。
+func prepareBatchContext(
+	ctx context.Context,
+	engine generationEngine,
+	generationID string,
+	novelID int,
+	idea string,
+	outline string,
+	editorNotes string,
+	manualContext string,
+	chapterCount int,
+	target *generationChapterTarget,
+) (*agents.GenerationState, error) {
+	if engine == nil || target == nil {
+		return nil, errors.New("batch context preparation requires engine and target")
+	}
+	state := &agents.GenerationState{
+		GenerationID:        generationID,
+		NovelID:             strconv.Itoa(novelID),
+		ChapterID:           strconv.Itoa(target.ID),
+		ChapterIndex:        target.Order,
+		Idea:                idea,
+		FullOutline:         outline,
+		ExistingOutline:     outline,
+		Outline:             outline,
+		EditorNotes:         continuousSegmentNotes(editorNotes, 0, chapterCount),
+		ManualContext:       manualContext,
+		PreviousContinuity:  target.PreviousContinuity,
+		PreviousChapterTail: target.PreviousChapterTail,
+		EventChapterCount:   chapterCount,
+		EventSegmentIndex:   1,
+	}
+	return engine.PrepareContext(ctx, state)
 }
 
 func continuousSegmentNotes(notes string, index, count int) string {

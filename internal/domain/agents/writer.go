@@ -47,6 +47,11 @@ func (w *WriterAgent) Run(ctx context.Context, state *GenerationState) (*Generat
 	}
 
 	userPrompt := generationContextPrompt(state)
+	// 连续批次不走 Reviewer，冻结账本约束（角色/关系/世界观一致性）必须在写入侧提示，
+	// 否则检索到的约束没有任何环节会消费。
+	if canon := canonConstraintsPrompt(state.CanonConstraints); canon != "" {
+		userPrompt += "\n\n" + canon
+	}
 	if state.Critique != "" {
 		userPrompt += fmt.Sprintf("\n\n【前一版草稿】\n%s\n\n【审查员的修改意见】\n%s\n\n请根据以上意见，重新撰写本章正文：", state.Draft, state.Critique)
 	} else {

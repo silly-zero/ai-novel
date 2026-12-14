@@ -189,6 +189,63 @@ func (e *generationTestEngine) PublishChapterGenerated(
 	return nil
 }
 
+func TestPrepareBatchContextBuildsSharedState(t *testing.T) {
+	var captured *agents.GenerationState
+	engine := &generationTestEngine{prepare: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+		captured = state
+		state.Context = "检索到的背景"
+		state.SceneCard = "检索到的场景卡"
+		state.CanonConstraints = []agents.CanonConstraint{{Kind: "character", Subject: "苏醒", Statement: "右眼有疤"}}
+		return state, nil
+	}}
+	target := &generationChapterTarget{
+		ID:                  0,
+		Order:               19,
+		PreviousContinuity:  agents.ContinuityPacket{LastBeat: "上一段结尾"},
+		PreviousChapterTail: "结尾原文",
+	}
+
+	prepared, err := prepareBatchContext(context.Background(), engine, "gen-1", 7, "想法", "大纲", "作者备注", "补充资料", 3, target)
+	if err != nil {
+		t.Fatalf("prepareBatchContext error = %v", err)
+	}
+	if captured == nil {
+		t.Fatal("PrepareContext was not called")
+	}
+	if captured.ChapterIndex != 19 || captured.EventChapterCount != 3 || captured.EventSegmentIndex != 1 {
+		t.Fatalf("captured state = %#v", captured)
+	}
+	if captured.PreviousChapterTail != "结尾原文" || captured.PreviousContinuity.LastBeat != "上一段结尾" {
+		t.Fatalf("captured continuity = %#v", captured.PreviousContinuity)
+	}
+	if !strings.Contains(captured.EditorNotes, "连续写作批次第1/3段") {
+		t.Fatalf("editor notes = %q", captured.EditorNotes)
+	}
+	if prepared.Context != "检索到的背景" || prepared.SceneCard != "检索到的场景卡" || len(prepared.CanonConstraints) != 1 {
+		t.Fatalf("prepared state = %#v", prepared)
+	}
+}
+
+func TestPrepareBatchContextPropagatesFailure(t *testing.T) {
+	prepareErr := errors.New("librarian unavailable")
+	engine := &generationTestEngine{prepare: func(context.Context, *agents.GenerationState) (*agents.GenerationState, error) {
+		return nil, prepareErr
+	}}
+	if _, err := prepareBatchContext(context.Background(), engine, "gen-1", 7, "想法", "大纲", "", "", 2, &generationChapterTarget{Order: 2}); !errors.Is(err, prepareErr) {
+		t.Fatalf("error = %v, want %v", err, prepareErr)
+	}
+}
+
+func TestPrepareBatchContextRejectsMissingInputs(t *testing.T) {
+	if _, err := prepareBatchContext(context.Background(), nil, "gen-1", 7, "", "", "", "", 2, &generationChapterTarget{Order: 2}); err == nil {
+		t.Fatal("expected error for nil engine")
+	}
+	engine := &generationTestEngine{}
+	if _, err := prepareBatchContext(context.Background(), engine, "gen-1", 7, "", "", "", "", 2, nil); err == nil {
+		t.Fatal("expected error for nil target")
+	}
+}
+
 func TestChapterDerivedRetryable(t *testing.T) {
 	tests := []struct {
 		name string
