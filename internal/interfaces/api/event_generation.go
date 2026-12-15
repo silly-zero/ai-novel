@@ -229,6 +229,12 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		}); err != nil {
 			return
 		}
+		// 批次上下文整批共享：只在第一段发送正文，避免后续段重复传输。
+		if index == 0 {
+			if err := sse.send("context_detail", generationContextDetail(prepared)); err != nil {
+				return
+			}
+		}
 
 		segmentResultChan := make(chan struct {
 			state *agents.GenerationState

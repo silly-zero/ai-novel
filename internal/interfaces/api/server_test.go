@@ -601,6 +601,50 @@ func TestContextMetaContainsOnlySafeSummary(t *testing.T) {
 	}
 }
 
+func TestContextDetailEventCarriesGenerationContext(t *testing.T) {
+	engine := &generationTestEngine{
+		prepare: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+			state.FullOutline = "全书大纲正文"
+			state.Outline = "本章大纲正文"
+			state.SceneCard = "场景卡正文"
+			state.Context = "背景资料正文"
+			state.EditorNotes = "作者备注"
+			state.ManualContext = "人工补充"
+			return state, nil
+		},
+		run: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+			state.Draft = validGeneratedContent()
+			state.IsApproved = true
+			return state, nil
+		},
+	}
+	server := newServer(engine, nil)
+	recorder := httptest.NewRecorder()
+	server.HandleGenerateChapter(recorder, generateRequest(context.Background(), "7", 1))
+	body := recorder.Body.String()
+	detailStart := strings.Index(body, "event: context_detail\n")
+	if detailStart < 0 {
+		t.Fatalf("context_detail event missing: %s", body)
+	}
+	detailEnd := strings.Index(body[detailStart:], "\n\nevent:")
+	if detailEnd < 0 {
+		t.Fatalf("context_detail not terminated: %s", body)
+	}
+	detail := body[detailStart : detailStart+detailEnd]
+	for _, want := range []string{"全书大纲正文", "本章大纲正文", "场景卡正文", "背景资料正文", "作者备注", "人工补充"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("context_detail missing %q: %s", want, detail)
+		}
+	}
+	// context_meta 仍只含安全摘要，不得混入上下文正文。
+	metaStart := strings.Index(body, "event: context_meta\n")
+	metaEnd := strings.Index(body[metaStart:], "\n\nevent:")
+	meta := body[metaStart : metaStart+metaEnd]
+	if strings.Contains(meta, "场景卡正文") || strings.Contains(meta, "背景资料正文") {
+		t.Fatalf("context_meta leaked context body: %s", meta)
+	}
+}
+
 func TestPreviewContextRouteUsesPostJSON(t *testing.T) {
 	engine := &generationTestEngine{prepare: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
 		state.FullOutline = "完整大纲"

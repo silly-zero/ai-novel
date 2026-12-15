@@ -1750,6 +1750,11 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 		cancelGeneration(err)
 		return
 	}
+	// 上下文正文通过独立事件发送，保持 context_meta 只含安全摘要的既有契约。
+	if err := sse.send("context_detail", generationContextDetail(prepared)); err != nil {
+		cancelGeneration(err)
+		return
+	}
 
 	resultChan := make(chan generationResult, 1)
 	leaseOwnedByHandler = false
@@ -1902,6 +1907,23 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+}
+
+// generationContextDetail 组装本次生成实际使用的上下文正文，
+// 通过独立的 context_detail 事件发送给前端展示（只读）。
+func generationContextDetail(prepared *agents.GenerationState) map[string]any {
+	if prepared == nil {
+		return map[string]any{}
+	}
+	return map[string]any{
+		"chapter_index":  prepared.ChapterIndex,
+		"full_outline":   prepared.FullOutline,
+		"outline":        prepared.Outline,
+		"scene_card":     prepared.SceneCard,
+		"context":        prepared.Context,
+		"editor_notes":   prepared.EditorNotes,
+		"manual_context": prepared.ManualContext,
 	}
 }
 

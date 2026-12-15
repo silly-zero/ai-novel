@@ -118,6 +118,10 @@ func TestHandleGenerateEventPersistsWholeBatch(t *testing.T) {
 	if got := chapterCountInDB(t, ctx, client, novelRow.ID); got != 2 {
 		t.Fatalf("persisted chapters = %d, want 2", got)
 	}
+	// 批次上下文整批共享：context_detail 只在第一段发一次。
+	if count := strings.Count(body, "event: context_detail"); count != 1 {
+		t.Fatalf("context_detail count = %d, want 1 (first segment only); body=%s", count, body)
+	}
 }
 
 func TestHandleGenerateEventKeepsCompletedChaptersOnPartialFailure(t *testing.T) {
