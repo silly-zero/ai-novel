@@ -239,6 +239,10 @@ const (
 var (
 	errGenerationCancelled = errors.New("generation cancelled by user")
 	errGenerationProtocol  = errors.New("invalid generation stream event")
+	// errGenerationNovelNotFound / errGenerationMissingSource 用于 SSE start 之后的前置校验失败；
+	// 此时响应头已按 text/event-stream 写出，只能通过 terminal 事件告知客户端。
+	errGenerationNovelNotFound = errors.New("generation novel not found")
+	errGenerationMissingSource = errors.New("outline and idea are both missing")
 )
 
 type ServerConfig struct {
@@ -250,6 +254,18 @@ type ServerConfig struct {
 	WriteTimeout             time.Duration
 	IdleTimeout              time.Duration
 	GenerationTimeout        time.Duration
+	// DerivedTimeout 是章节保存后派生处理（记忆/角色/世界观）的独立超时预算，
+	// 不与正文生成共享 GenerationTimeout，避免正文耗时较长时派生被提前截断。
+	// <=0 时回落到 GenerationTimeout。
+	DerivedTimeout time.Duration
+}
+
+// derivedTimeout 返回派生处理的有效预算：DerivedTimeout<=0 时回落到 GenerationTimeout。
+func (c ServerConfig) derivedTimeout() time.Duration {
+	if c.DerivedTimeout > 0 {
+		return c.DerivedTimeout
+	}
+	return c.GenerationTimeout
 }
 
 func defaultServerConfig() ServerConfig {
@@ -262,6 +278,7 @@ func defaultServerConfig() ServerConfig {
 		WriteTimeout:             30 * time.Second,
 		IdleTimeout:              60 * time.Second,
 		GenerationTimeout:        30 * time.Minute,
+		DerivedTimeout:           15 * time.Minute,
 	}
 }
 
@@ -405,6 +422,12 @@ func newServerWithConfig(engine generationEngine, db *ent.Client, cfg ServerConf
 	})
 	s.router.Post("/api/v1/novels/{id}/generate/cancel", s.HandleCancelGeneration)
 	s.router.Post("/api/v1/novel/preview-context", s.HandlePreviewContext)
+	s.router.Get("/api/v1/novels/{id}/codex", s.HandleGetCodex)
+	s.router.Patch("/api/v1/novels/{id}/characters/{character_id}", s.HandlePatchCodexCharacter)
+	s.router.Patch("/api/v1/novels/{id}/world-settings/{setting_id}", s.HandlePatchCodexWorldSetting)
+	s.router.Patch("/api/v1/novels/{id}/relationships/{relationship_id}", s.HandlePatchCodexRelationship)
+	s.router.Delete("/api/v1/novels/{id}/relationships/{relationship_id}", s.HandleDeleteCodexRelationship)
+	s.router.Delete("/api/v1/novels/{id}/memories/{memory_id}", s.HandleDeleteCodexMemory)
 
 	return s
 }
@@ -1137,7 +1160,8 @@ func (s *Server) HandleRetryChapterDerived(w http.ResponseWriter, r *http.Reques
 		ChapterIndex: updated.Order,
 		Draft:        updated.Content,
 	}
-	retryCtx, retryCancel := context.WithTimeout(s.lifecycleCtx, s.config.GenerationTimeout)
+	// 派生重试使用独立派生预算，不回落到正文生成超时。
+	retryCtx, retryCancel := context.WithTimeout(s.lifecycleCtx, s.config.derivedTimeout())
 	defer retryCancel()
 	publishErr := s.engine.PublishChapterGenerated(retryCtx, state)
 	statusCtx, statusCancel := context.WithTimeout(s.lifecycleCtx, 10*time.Second)
@@ -1513,7 +1537,6 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 	}
 	deadlineCtx, deadlineCancel := context.WithTimeout(r.Context(), s.config.GenerationTimeout)
 	defer deadlineCancel()
-	generationDeadline, _ := deadlineCtx.Deadline()
 	generationCtx, cancelGeneration := context.WithCancelCause(deadlineCtx)
 	defer cancelGeneration(context.Canceled)
 	if !s.generationGuard.acquire(
@@ -1598,7 +1621,11 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 		row, qErr := s.db.Novel.Query().Where(novel.ID(novelIDInt)).Only(loadCtx)
 		loadCancel()
 		if qErr != nil {
-			http.Error(w, "failed to load novel", http.StatusInternalServerError)
+			if ent.IsNotFound(qErr) {
+				finishSync(errGenerationNovelNotFound, nil)
+				return
+			}
+			finishSync(fmt.Errorf("load novel for generation: %w", qErr), nil)
 			return
 		}
 		initialNovelUpdatedAt = row.UpdatedAt
@@ -1614,7 +1641,7 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if outline == "" && idea == "" && existingOutline == "" {
-		http.Error(w, "Missing outline and idea (no saved outline found)", http.StatusBadRequest)
+		finishSync(errGenerationMissingSource, nil)
 		return
 	}
 
@@ -1794,9 +1821,10 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if result.Status == generationStatusSuccess && persist {
-			postprocessCtx, cancelPostprocess := context.WithDeadline(
+			// 后处理使用独立预算：从章节落库完成后再计时，不与正文生成共享 generationDeadline。
+			postprocessCtx, cancelPostprocess := context.WithTimeout(
 				s.lifecycleCtx,
-				generationDeadline,
+				s.config.derivedTimeout(),
 			)
 			defer cancelPostprocess()
 			saveCtx, saveCancel := context.WithTimeout(postprocessCtx, 10*time.Second)

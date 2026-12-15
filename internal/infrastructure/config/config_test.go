@@ -40,6 +40,7 @@ var environmentKeys = []string{
 	"APP_WRITE_TIMEOUT",
 	"APP_IDLE_TIMEOUT",
 	"APP_GENERATION_TIMEOUT",
+	"APP_DERIVED_TIMEOUT",
 	"APP_STARTUP_TIMEOUT",
 	"APP_SHUTDOWN_TIMEOUT",
 	"LLM_CHAT_API_KEY",
@@ -102,6 +103,7 @@ func TestLoadConfigReadsSplitModelConfiguration(t *testing.T) {
 	if cfg.App.ListenAddr != "127.0.0.1:8081" ||
 		cfg.App.MaxConcurrentGenerations != 2 ||
 		cfg.App.GenerationTimeout != 30*time.Minute ||
+		cfg.App.DerivedTimeout != 15*time.Minute ||
 		len(cfg.App.CorsOrigins) != 2 {
 		t.Fatalf("app defaults = %#v", cfg.App)
 	}
@@ -342,6 +344,7 @@ func TestLoadConfigRejectsInvalidAppConfiguration(t *testing.T) {
 		{key: "APP_MAX_CONCURRENT_GENERATIONS", value: "0", wantErr: "app.max_concurrent_generations"},
 		{key: "APP_READ_TIMEOUT", value: "15", wantErr: "app.read_timeout"},
 		{key: "APP_GENERATION_TIMEOUT", value: "-1s", wantErr: "app.generation_timeout"},
+		{key: "APP_DERIVED_TIMEOUT", value: "-1s", wantErr: "app.derived_timeout"},
 	}
 	for _, test := range tests {
 		t.Run(test.key+"="+test.value, func(t *testing.T) {

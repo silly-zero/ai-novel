@@ -1,11 +1,31 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/ai-novel/studio/ent"
+	"github.com/ai-novel/studio/ent/novel"
+	"github.com/ai-novel/studio/ent/outlinephase"
 )
+
+// syncNovelOutlineFromPhases 在调用方事务内把全部阶段渲染回 novel.outline。
+// 章节生成与预览读取的是 novel.outline，阶段编辑后必须同步，否则修改不会进入生成上下文。
+func syncNovelOutlineFromPhases(ctx context.Context, client *ent.Client, novelID int) (string, error) {
+	rows, err := client.OutlinePhase.Query().
+		Where(outlinephase.HasNovelWith(novel.ID(novelID))).
+		Order(outlinephase.ByOrdinal()).
+		All(ctx)
+	if err != nil {
+		return "", fmt.Errorf("load outline phases for sync: %w", err)
+	}
+	rendered := renderOutlinePhaseRows(rows)
+	if _, err := client.Novel.UpdateOneID(novelID).SetOutline(rendered).Save(ctx); err != nil {
+		return "", fmt.Errorf("sync novel outline from phases: %w", err)
+	}
+	return rendered, nil
+}
 
 func renderOutlinePhaseRows(rows []*ent.OutlinePhase) string {
 	var builder strings.Builder

@@ -45,6 +45,13 @@ func (s *Server) HandlePatchOutlinePhase(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "invalid phase id", http.StatusBadRequest)
 		return
 	}
+	// 阶段保存会回写 novel.outline 并刷新 novel.updated_at，与生成共享同一小说互斥，
+	// 避免生成中途改大纲导致 CAS 冲突或生成读到半更新的大纲。
+	if !s.generationGuard.acquireMutation(novelID) {
+		http.Error(w, "该小说正在生成或修改，请稍后再保存阶段", http.StatusConflict)
+		return
+	}
+	defer s.generationGuard.releaseMutation(novelID)
 	var req patchOutlinePhaseRequest
 	if err := decodeStrictJSONObjectWithLimit(w, r, &req, outlinePhasePatchFields, 1<<20); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -208,19 +215,15 @@ func (s *Server) HandlePatchOutlinePhase(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "failed to update outline phase", http.StatusInternalServerError)
 		return
 	}
-	phases, err := txClient.OutlinePhase.Query().
-		Where(outlinephase.HasNovelWith(novel.ID(novelID))).
-		Order(outlinephase.ByOrdinal()).
-		All(ctx)
+	renderedOutline, err := syncNovelOutlineFromPhases(ctx, txClient, novelID)
 	if err != nil {
-		http.Error(w, "failed to load outline phases", http.StatusInternalServerError)
+		http.Error(w, "failed to sync novel outline", http.StatusInternalServerError)
 		return
 	}
-	_ = phases
 	if err := tx.Commit(); err != nil {
 		http.Error(w, "failed to commit outline phase", http.StatusInternalServerError)
 		return
 	}
 	committed = true
-	_ = json.NewEncoder(w).Encode(map[string]any{"item": outlinePhaseViewFromRow(updated)})
+	_ = json.NewEncoder(w).Encode(map[string]any{"item": outlinePhaseViewFromRow(updated), "outline": renderedOutline})
 }

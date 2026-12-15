@@ -234,6 +234,7 @@ func run() error {
 		WriteTimeout:             cfg.App.WriteTimeout,
 		IdleTimeout:              cfg.App.IdleTimeout,
 		GenerationTimeout:        cfg.App.GenerationTimeout,
+		DerivedTimeout:           cfg.App.DerivedTimeout,
 	})
 	httpServer := server.HTTPServer()
 	serveErr := make(chan error, 1)

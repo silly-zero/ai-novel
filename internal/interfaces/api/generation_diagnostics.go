@@ -279,6 +279,12 @@ func publicGenerationError(err error) (string, string) {
 	if errors.Is(err, errGenerationChapterChanged) {
 		return "chapter_changed", "章节在生成期间已被修改，未覆盖现有内容"
 	}
+	if errors.Is(err, errGenerationMissingSource) {
+		return "outline_validation_failed", "缺少小说想法或大纲，请先填写后再生成"
+	}
+	if errors.Is(err, errGenerationNovelNotFound) {
+		return "generation_failed", "小说不存在，无法生成"
+	}
 	var providerErr *llminfra.ProviderError
 	if errors.As(err, &providerErr) {
 		if providerErr.Retryable {

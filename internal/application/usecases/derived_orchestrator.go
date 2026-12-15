@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ai-novel/studio/internal/domain/agents"
@@ -81,46 +82,34 @@ func (o *DerivedOrchestrator) run(ctx context.Context, event events.ChapterGener
 		}
 		return err
 	}
-	var errs []error
+
+	// 三个派生处理器彼此不依赖，并行执行；每个处理器独立 claim / run / complete，
+	// 一个失败或 panic 不影响另外两个。
+	var (
+		mu   sync.Mutex
+		errs []error
+		wg   sync.WaitGroup
+	)
 	for _, key := range novel.DerivedHandlerKeys {
+		key := key
 		if ctxErr := context.Cause(ctx); ctxErr != nil {
+			mu.Lock()
 			errs = append(errs, ctxErr)
-			break
-		}
-		handlerCtx, cancelHandler := context.WithTimeout(ctx, o.handlerTimeout)
-		leaseToken, tokenErr := agents.NewGenerationID()
-		if tokenErr != nil {
-			cancelHandler()
-			errs = append(errs, fmt.Errorf("create lease token %s: %w", key, tokenErr))
+			mu.Unlock()
 			continue
 		}
-		now := time.Now()
-		handlerDeadline, _ := handlerCtx.Deadline()
-		task, claimErr := o.repo.Claim(handlerCtx, chapterID, event.GenerationID, key, leaseToken, now, handlerDeadline.Add(o.settlementTimeout))
-		if claimErr != nil {
-			cancelHandler()
-			errs = append(errs, fmt.Errorf("claim %s: %w", key, claimErr))
-			continue
-		}
-		if task == nil {
-			cancelHandler()
-			continue
-		}
-		handlerErr := runDerivedHandler(handlerCtx, o.handlers[key], event)
-		if handlerErr == nil {
-			handlerErr = context.Cause(handlerCtx)
-		}
-		cancelHandler()
-		settlementCtx, cancelSettlement := o.settlementContext(ctx)
-		completeErr := o.repo.Complete(settlementCtx, task.ID, chapterID, event.GenerationID, task.LeaseToken, time.Now(), handlerErr == nil, errorString(handlerErr))
-		cancelSettlement()
-		if handlerErr != nil {
-			errs = append(errs, fmt.Errorf("derived handler %s: %w", key, handlerErr))
-		}
-		if completeErr != nil {
-			errs = append(errs, fmt.Errorf("complete %s: %w", key, completeErr))
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if runErr := o.runHandler(ctx, chapterID, event, key); runErr != nil {
+				mu.Lock()
+				errs = append(errs, runErr)
+				mu.Unlock()
+			}
+		}()
 	}
+	wg.Wait()
+
 	settlementCtx, cancelSettlement := o.settlementContext(ctx)
 	_, reconcileErr := o.repo.Reconcile(settlementCtx, chapterID, event.GenerationID)
 	cancelSettlement()
@@ -132,6 +121,46 @@ func (o *DerivedOrchestrator) run(ctx context.Context, event events.ChapterGener
 		result = errors.Join(result, callerErr)
 	}
 	return result
+}
+
+// runHandler 处理单个派生任务：claim → 执行 handler → 用独立结算上下文 complete。
+func (o *DerivedOrchestrator) runHandler(
+	ctx context.Context,
+	chapterID int,
+	event events.ChapterGeneratedEvent,
+	key string,
+) error {
+	handlerCtx, cancelHandler := context.WithTimeout(ctx, o.handlerTimeout)
+	defer cancelHandler()
+	leaseToken, tokenErr := agents.NewGenerationID()
+	if tokenErr != nil {
+		return fmt.Errorf("create lease token %s: %w", key, tokenErr)
+	}
+	now := time.Now()
+	handlerDeadline, _ := handlerCtx.Deadline()
+	task, claimErr := o.repo.Claim(handlerCtx, chapterID, event.GenerationID, key, leaseToken, now, handlerDeadline.Add(o.settlementTimeout))
+	if claimErr != nil {
+		return fmt.Errorf("claim %s: %w", key, claimErr)
+	}
+	if task == nil {
+		return nil
+	}
+	handlerErr := runDerivedHandler(handlerCtx, o.handlers[key], event)
+	if handlerErr == nil {
+		handlerErr = context.Cause(handlerCtx)
+	}
+	cancelHandler()
+	settlementCtx, cancelSettlement := o.settlementContext(ctx)
+	completeErr := o.repo.Complete(settlementCtx, task.ID, chapterID, event.GenerationID, task.LeaseToken, time.Now(), handlerErr == nil, errorString(handlerErr))
+	cancelSettlement()
+	var errs []error
+	if handlerErr != nil {
+		errs = append(errs, fmt.Errorf("derived handler %s: %w", key, handlerErr))
+	}
+	if completeErr != nil {
+		errs = append(errs, fmt.Errorf("complete %s: %w", key, completeErr))
+	}
+	return errors.Join(errs...)
 }
 
 func (o *DerivedOrchestrator) settlementContext(ctx context.Context) (context.Context, context.CancelFunc) {

@@ -339,6 +339,9 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		return
 	}
 	ids := make([]string, len(chapterIDs))
+	// 派生处理使用独立预算，不与正文生成共享 GenerationTimeout 的剩余时间。
+	derivedCtx, cancelDerived := context.WithTimeout(s.lifecycleCtx, s.config.derivedTimeout())
+	defer cancelDerived()
 	for index, chapterID := range chapterIDs {
 		ids[index] = strconv.Itoa(chapterID)
 		chapterState := &agents.GenerationState{
@@ -349,8 +352,8 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			Draft:                      finalChapters[index],
 			ContinuityExtractionFailed: true,
 		}
-		// 与保存一致：批次中途失败时 generationCtx 可能已失效，改用独立上下文发布事件。
-		publishCtx := generationCtx
+		// 派生始终走独立上下文，不受批次中途失败时 generationCtx 失效影响。
+		publishCtx := derivedCtx
 		publishCancel := func() {}
 		if partialErr != nil {
 			publishCtx, publishCancel = context.WithTimeout(s.lifecycleCtx, 30*time.Second)

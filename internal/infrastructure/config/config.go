@@ -30,6 +30,7 @@ type AppConfig struct {
 	WriteTimeout             time.Duration `mapstructure:"-"`
 	IdleTimeout              time.Duration `mapstructure:"-"`
 	GenerationTimeout        time.Duration `mapstructure:"-"`
+	DerivedTimeout           time.Duration `mapstructure:"-"`
 	StartupTimeout           time.Duration `mapstructure:"-"`
 	ShutdownTimeout          time.Duration `mapstructure:"-"`
 }
@@ -108,6 +109,7 @@ func LoadConfig(configPath string) (*Config, error) {
 		"app.write_timeout":                     "30s",
 		"app.idle_timeout":                      "60s",
 		"app.generation_timeout":                "30m",
+		"app.derived_timeout":                   "15m",
 		"app.startup_timeout":                   "15s",
 		"app.shutdown_timeout":                  "15s",
 		"rag.min_similarity":                    "0.55",
@@ -128,6 +130,7 @@ func LoadConfig(configPath string) (*Config, error) {
 		"app.write_timeout":              "APP_WRITE_TIMEOUT",
 		"app.idle_timeout":               "APP_IDLE_TIMEOUT",
 		"app.generation_timeout":         "APP_GENERATION_TIMEOUT",
+		"app.derived_timeout":            "APP_DERIVED_TIMEOUT",
 		"app.startup_timeout":            "APP_STARTUP_TIMEOUT",
 		"app.shutdown_timeout":           "APP_SHUTDOWN_TIMEOUT",
 		"rag.min_similarity":             "RAG_MIN_SIMILARITY",
@@ -223,6 +226,7 @@ func LoadConfig(configPath string) (*Config, error) {
 		"app.write_timeout",
 		"app.idle_timeout",
 		"app.generation_timeout",
+		"app.derived_timeout",
 		"app.startup_timeout",
 		"app.shutdown_timeout",
 	} {
@@ -263,6 +267,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	cfg.App.WriteTimeout = appDurations["app.write_timeout"]
 	cfg.App.IdleTimeout = appDurations["app.idle_timeout"]
 	cfg.App.GenerationTimeout = appDurations["app.generation_timeout"]
+	cfg.App.DerivedTimeout = appDurations["app.derived_timeout"]
 	cfg.App.StartupTimeout = appDurations["app.startup_timeout"]
 	cfg.App.ShutdownTimeout = appDurations["app.shutdown_timeout"]
 	cfg.LLM.Chat.MaxTokens = maxTokens

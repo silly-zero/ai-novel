@@ -3387,3 +3387,127 @@ func TestGenerationGuardReleaseRequiresMatchingGeneration(t *testing.T) {
 		t.Fatal("matching release did not remove active generation")
 	}
 }
+
+func TestHandleGenerateChapterMissingSourceUsesErrorTerminalAfterStart(t *testing.T) {
+	// persist=false 且请求未带 idea/outline，也没有数据库可回填：
+	// start 事件已按 text/event-stream 写出，只能通过 terminal:error 告知客户端。
+	engine := &generationTestEngine{}
+	server := newServer(engine, nil)
+	recorder := httptest.NewRecorder()
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/novel/generate",
+		strings.NewReader(`{"novel_id":7,"chapter_index":1,"persist":false}`),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "text/event-stream")
+	server.HandleGenerateChapter(recorder, request)
+
+	body := recorder.Body.String()
+	if !strings.HasPrefix(recorder.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("Content-Type = %q, want event-stream", recorder.Header().Get("Content-Type"))
+	}
+	if count := strings.Count(body, "event: start"); count != 1 {
+		t.Fatalf("start count = %d, want 1; body=%s", count, body)
+	}
+	if count := strings.Count(body, "event: terminal"); count != 1 {
+		t.Fatalf("terminal count = %d, want 1; body=%s", count, body)
+	}
+	terminal := generationTerminalFromSSE(t, body)
+	if terminal.Status != generationStatusError || terminal.ErrorCode != "outline_validation_failed" {
+		t.Fatalf("terminal = %#v", terminal)
+	}
+	if strings.Contains(body, "Missing outline") || strings.Contains(body, "no saved outline") {
+		t.Fatalf("SSE body leaked raw HTTP error text: %s", body)
+	}
+}
+
+func TestDerivedPostprocessingUsesIndependentTimeoutBudget(t *testing.T) {
+	// 正文生成几乎耗尽 GenerationTimeout 后，派生处理仍应获得完整的 DerivedTimeout 预算，
+	// 而不是继承 generationDeadline 剩余的极短时间。
+	var capturedCtx context.Context
+	store := &generationChapterStoreFake{
+		save: func(ctx context.Context, _ *generationChapterTarget, _ *agents.GenerationState) error {
+			capturedCtx = ctx
+			return nil
+		},
+	}
+	engine := &generationTestEngine{
+		run: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+			// 模拟正文生成耗时接近 GenerationTimeout。
+			time.Sleep(40 * time.Millisecond)
+			state.Draft = validGeneratedContent()
+			state.IsApproved = true
+			return state, nil
+		},
+	}
+	cfg := defaultServerConfig()
+	cfg.GenerationTimeout = 80 * time.Millisecond
+	cfg.DerivedTimeout = 2 * time.Second
+	server := newServerWithConfig(engine, nil, cfg)
+	server.chapterStore = store
+	recorder := httptest.NewRecorder()
+
+	server.HandleGenerateChapter(
+		recorder,
+		generateRequestWithPersist(context.Background(), "7", 1, true),
+	)
+	if !strings.Contains(recorder.Body.String(), `"status":"success"`) {
+		t.Fatalf("generation did not succeed: %s", recorder.Body.String())
+	}
+	if capturedCtx == nil {
+		t.Fatal("chapter save context was not captured")
+	}
+	deadline, ok := capturedCtx.Deadline()
+	if !ok {
+		t.Fatal("postprocess context has no deadline")
+	}
+	remaining := time.Until(deadline)
+	// 独立预算应接近 DerivedTimeout(2s)，明显大于 GenerationTimeout(80ms) 剩余部分。
+	if remaining < time.Second {
+		t.Fatalf("postprocess remaining budget = %v, want ~DerivedTimeout", remaining)
+	}
+}
+
+func TestDerivedTimeoutFallsBackToGenerationTimeout(t *testing.T) {
+	// DerivedTimeout<=0 时必须回落到 GenerationTimeout，避免零值配置导致派生立刻超时。
+	var capturedCtx context.Context
+	store := &generationChapterStoreFake{
+		save: func(ctx context.Context, _ *generationChapterTarget, _ *agents.GenerationState) error {
+			capturedCtx = ctx
+			return nil
+		},
+	}
+	engine := &generationTestEngine{
+		run: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+			state.Draft = validGeneratedContent()
+			state.IsApproved = true
+			return state, nil
+		},
+	}
+	cfg := defaultServerConfig()
+	cfg.GenerationTimeout = 3 * time.Second
+	cfg.DerivedTimeout = 0
+	server := newServerWithConfig(engine, nil, cfg)
+	server.chapterStore = store
+	recorder := httptest.NewRecorder()
+
+	server.HandleGenerateChapter(
+		recorder,
+		generateRequestWithPersist(context.Background(), "7", 1, true),
+	)
+	if !strings.Contains(recorder.Body.String(), `"status":"success"`) {
+		t.Fatalf("generation did not succeed: %s", recorder.Body.String())
+	}
+	if capturedCtx == nil {
+		t.Fatal("chapter save context was not captured")
+	}
+	deadline, ok := capturedCtx.Deadline()
+	if !ok {
+		t.Fatal("postprocess context has no deadline")
+	}
+	if remaining := time.Until(deadline); remaining < 2*time.Second {
+		t.Fatalf("fallback budget = %v, want ~GenerationTimeout", remaining)
+	}
+}

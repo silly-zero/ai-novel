@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,11 +13,13 @@ import (
 )
 
 type orchestratorRepoFake struct {
+	mu                  sync.Mutex
 	tasks               map[string]novel.DerivedTask
 	claims              int
 	claimTimes          map[string]time.Time
 	leaseEnds           map[string]time.Time
 	initializeErr       error
+	onInitialize        func()
 	reconcileContextErr error
 	reconcileDeadline   time.Time
 	completeContextErrs []error
@@ -35,6 +38,7 @@ func (r *orchestratorRepoFake) Initialize(context.Context, int, string, novel.De
 	if r.initializeErr != nil {
 		return r.initializeErr
 	}
+	r.mu.Lock()
 	if r.tasks == nil {
 		r.tasks = make(map[string]novel.DerivedTask)
 	}
@@ -43,9 +47,19 @@ func (r *orchestratorRepoFake) Initialize(context.Context, int, string, novel.De
 			r.tasks[key] = novel.DerivedTask{ID: len(r.tasks) + 1, ChapterID: 1, GenerationID: "g", HandlerKey: key, Status: novel.DerivedTaskPending}
 		}
 	}
+	onInitialize := r.onInitialize
+	r.mu.Unlock()
+	if onInitialize != nil {
+		onInitialize()
+	}
 	return nil
 }
-func (r *orchestratorRepoFake) Claim(_ context.Context, _ int, _ string, key, token string, now, leaseUntil time.Time) (*novel.DerivedTask, error) {
+func (r *orchestratorRepoFake) Claim(ctx context.Context, _ int, _ string, key, token string, now, leaseUntil time.Time) (*novel.DerivedTask, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	task := r.tasks[key]
 	if task.Status == novel.DerivedTaskReady {
 		return nil, nil
@@ -63,27 +77,34 @@ func (r *orchestratorRepoFake) Claim(_ context.Context, _ int, _ string, key, to
 	return &task, nil
 }
 func (r *orchestratorRepoFake) Complete(ctx context.Context, taskID, _ int, _, _ string, _ time.Time, success bool, lastError string) error {
+	r.mu.Lock()
 	r.completeContextErrs = append(r.completeContextErrs, ctx.Err())
 	deadline, _ := ctx.Deadline()
 	r.completeDeadlines = append(r.completeDeadlines, deadline)
 	r.completions = append(r.completions, success)
 	r.lastErrors = append(r.lastErrors, lastError)
-	if r.completeStarted != nil {
+	completeStarted := r.completeStarted
+	cancelOnComplete := r.cancelOnComplete
+	completeBlocks := r.completeBlocks
+	completeErr := r.completeErr
+	r.mu.Unlock()
+	if completeStarted != nil {
 		select {
-		case r.completeStarted <- struct{}{}:
+		case completeStarted <- struct{}{}:
 		default:
 		}
 	}
-	if r.cancelOnComplete != nil {
-		r.cancelOnComplete()
+	if cancelOnComplete != nil {
+		cancelOnComplete()
 	}
-	if r.completeBlocks {
+	if completeBlocks {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	if r.completeErr != nil {
-		return r.completeErr
+	if completeErr != nil {
+		return completeErr
 	}
+	r.mu.Lock()
 	for key, task := range r.tasks {
 		if task.ID == taskID {
 			if success {
@@ -94,9 +115,12 @@ func (r *orchestratorRepoFake) Complete(ctx context.Context, taskID, _ int, _, _
 			r.tasks[key] = task
 		}
 	}
+	r.mu.Unlock()
 	return nil
 }
 func (r *orchestratorRepoFake) Reconcile(ctx context.Context, _ int, _ string) (novel.DerivedStatus, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.reconcileContextErr = ctx.Err()
 	r.reconcileDeadline, _ = ctx.Deadline()
 	return r.status, r.reconcileErr
@@ -112,10 +136,16 @@ func TestDerivedOrchestratorRetriesOnlyUnreadyTasks(t *testing.T) {
 		novel.DerivedHandlerWorld:     {ID: 3, HandlerKey: novel.DerivedHandlerWorld, GenerationID: "g", Status: novel.DerivedTaskReady},
 	}, status: novel.DerivedStatusReady}
 	calls := make(map[string]int)
+	var callsMu sync.Mutex
 	orchestrator := NewDerivedOrchestrator(repo, DerivedOrchestratorConfig{HandlerTimeout: time.Minute, SettlementTimeout: time.Second})
 	for _, key := range novel.DerivedHandlerKeys {
 		key := key
-		if err := orchestrator.Register(key, func(context.Context, events.ChapterGeneratedEvent) error { calls[key]++; return nil }); err != nil {
+		if err := orchestrator.Register(key, func(context.Context, events.ChapterGeneratedEvent) error {
+			callsMu.Lock()
+			calls[key]++
+			callsMu.Unlock()
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -168,10 +198,13 @@ func TestDerivedOrchestratorRecordsHandlerPanicAndContinues(t *testing.T) {
 	repo := &orchestratorRepoFake{status: novel.DerivedStatusFailed}
 	orchestrator := NewDerivedOrchestrator(repo, DerivedOrchestratorConfig{HandlerTimeout: time.Minute, SettlementTimeout: time.Second})
 	calls := make(map[string]int)
+	var callsMu sync.Mutex
 	for _, key := range novel.DerivedHandlerKeys {
 		key := key
 		if err := orchestrator.Register(key, func(context.Context, events.ChapterGeneratedEvent) error {
+			callsMu.Lock()
 			calls[key]++
+			callsMu.Unlock()
 			if key == novel.DerivedHandlerCharacter {
 				panic("broken handler")
 			}
@@ -184,6 +217,8 @@ func TestDerivedOrchestratorRecordsHandlerPanicAndContinues(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "panic: broken handler") {
 		t.Fatalf("error = %v", err)
 	}
+	callsMu.Lock()
+	defer callsMu.Unlock()
 	for _, key := range novel.DerivedHandlerKeys {
 		if calls[key] != 1 {
 			t.Fatalf("calls[%s] = %d", key, calls[key])
@@ -213,7 +248,10 @@ func TestDerivedOrchestratorStartsEachLeaseAtClaimTime(t *testing.T) {
 	if err := orchestrator.RunCurrent(context.Background(), events.ChapterGeneratedEvent{ChapterID: "1", GenerationID: "g"}); err != nil {
 		t.Fatal(err)
 	}
-	if !repo.claimTimes[novel.DerivedHandlerCharacter].After(repo.claimTimes[novel.DerivedHandlerMemory]) {
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	// 三个处理器并行 claim；每个任务的租约都必须从各自 claim 时刻起算，而不是共享同一截止时间。
+	if len(repo.claimTimes) != len(novel.DerivedHandlerKeys) {
 		t.Fatalf("claim times = %#v", repo.claimTimes)
 	}
 	for _, key := range novel.DerivedHandlerKeys {
@@ -247,14 +285,26 @@ func TestDerivedOrchestratorSettlesDeadlineWithFreshContext(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v", err)
 	}
-	if len(repo.completions) != len(novel.DerivedHandlerKeys) || repo.completions[0] {
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	if len(repo.completions) != len(novel.DerivedHandlerKeys) {
 		t.Fatalf("completions = %#v", repo.completions)
 	}
-	if repo.completeContextErrs[0] != nil || repo.completeDeadlines[0].IsZero() {
-		t.Fatalf("complete context error=%v deadline=%v", repo.completeContextErrs[0], repo.completeDeadlines[0])
+	// 只有 memory 处理器超时失败，其余两个应成功；complete 必须发生在 handler 超时之后。
+	failedCount := 0
+	for index, success := range repo.completions {
+		if repo.completeContextErrs[index] != nil || repo.completeDeadlines[index].IsZero() {
+			t.Fatalf("complete context error=%v deadline=%v", repo.completeContextErrs[index], repo.completeDeadlines[index])
+		}
+		if !success {
+			failedCount++
+			if !strings.Contains(repo.lastErrors[index], context.DeadlineExceeded.Error()) {
+				t.Fatalf("last error = %q", repo.lastErrors[index])
+			}
+		}
 	}
-	if !strings.Contains(repo.lastErrors[0], context.DeadlineExceeded.Error()) {
-		t.Fatalf("last error = %q", repo.lastErrors[0])
+	if failedCount != 1 {
+		t.Fatalf("failed completions = %d, want 1 (memory timeout)", failedCount)
 	}
 	if repo.reconcileContextErr != nil || repo.reconcileDeadline.IsZero() {
 		t.Fatalf("reconcile context error=%v deadline=%v", repo.reconcileContextErr, repo.reconcileDeadline)
@@ -262,21 +312,16 @@ func TestDerivedOrchestratorSettlesDeadlineWithFreshContext(t *testing.T) {
 }
 
 func TestDerivedOrchestratorStopsClaimingAfterCallerCancellation(t *testing.T) {
-	repo := &orchestratorRepoFake{status: novel.DerivedStatusFailed}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// 在 Initialize 完成后立刻取消，三个处理器都还没有 claim，因此不应产生任何 claim。
+	repo := &orchestratorRepoFake{status: novel.DerivedStatusFailed, onInitialize: cancel}
 	orchestrator := NewDerivedOrchestrator(repo, DerivedOrchestratorConfig{
 		HandlerTimeout:    time.Second,
 		SettlementTimeout: time.Second,
 	})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	for _, key := range novel.DerivedHandlerKeys {
-		key := key
-		if err := orchestrator.Register(key, func(context.Context, events.ChapterGeneratedEvent) error {
-			if key == novel.DerivedHandlerMemory {
-				cancel()
-			}
-			return nil
-		}); err != nil {
+		if err := orchestrator.Register(key, func(context.Context, events.ChapterGeneratedEvent) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -284,14 +329,16 @@ func TestDerivedOrchestratorStopsClaimingAfterCallerCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v", err)
 	}
-	if repo.claims != 1 {
-		t.Fatalf("claims = %d, want 1", repo.claims)
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	if repo.claims != 0 {
+		t.Fatalf("claims = %d, want 0 after caller cancellation", repo.claims)
 	}
-	if len(repo.completions) != 1 || repo.completions[0] {
-		t.Fatalf("completions = %#v", repo.completions)
+	if len(repo.completions) != 0 {
+		t.Fatalf("completions = %#v, want none", repo.completions)
 	}
-	if repo.completeContextErrs[0] != nil || repo.reconcileContextErr != nil {
-		t.Fatalf("settlement contexts: complete=%v reconcile=%v", repo.completeContextErrs[0], repo.reconcileContextErr)
+	if repo.reconcileContextErr != nil {
+		t.Fatalf("reconcile context error = %v", repo.reconcileContextErr)
 	}
 }
 
@@ -405,5 +452,36 @@ func TestDerivedOrchestratorRecordsHandlerFailure(t *testing.T) {
 	}
 	if err := orchestrator.RunCurrent(context.Background(), events.ChapterGeneratedEvent{ChapterID: "1", GenerationID: "g"}); err == nil {
 		t.Fatal("failure was swallowed")
+	}
+}
+
+func TestDerivedOrchestratorRunsHandlersConcurrently(t *testing.T) {
+	repo := &orchestratorRepoFake{status: novel.DerivedStatusReady}
+	orchestrator := NewDerivedOrchestrator(repo, DerivedOrchestratorConfig{
+		HandlerTimeout:    2 * time.Second,
+		SettlementTimeout: time.Second,
+	})
+	// 每个 handler 必须等另外两个也进入后才能继续；串行执行会在此超时失败。
+	started := make(chan struct{}, len(novel.DerivedHandlerKeys))
+	release := make(chan struct{})
+	for _, key := range novel.DerivedHandlerKeys {
+		key := key
+		if err := orchestrator.Register(key, func(context.Context, events.ChapterGeneratedEvent) error {
+			started <- struct{}{}
+			if len(started) == len(novel.DerivedHandlerKeys) {
+				close(release)
+			}
+			select {
+			case <-release:
+				return nil
+			case <-time.After(time.Second):
+				return errors.New(key + " waited for peers that never started concurrently")
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := orchestrator.RunCurrent(context.Background(), events.ChapterGeneratedEvent{ChapterID: "1", GenerationID: "g"}); err != nil {
+		t.Fatalf("handlers did not run concurrently: %v", err)
 	}
 }

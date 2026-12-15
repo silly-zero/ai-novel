@@ -118,11 +118,11 @@ ai-novel/
        timeout: "1m"
    ```
 
-   `app` 配置控制本地监听地址、CORS、生成并发数和超时；`rag` 配置控制相似度阈值、候选窗口、每次查询结果数、查询数和最终上下文上限。带单位的 duration 示例包括 `5m`、`1m` 和 `30m`。完整字段和默认值见 `configs/config.yaml.example`。
+   `app` 配置控制本地监听地址、CORS、生成并发数和超时；其中 `app.derived_timeout` 是章节落库后派生处理（记忆/角色/世界观）的独立超时预算，不与正文生成共享 `app.generation_timeout`。`rag` 配置控制相似度阈值、候选窗口、每次查询结果数、查询数和最终上下文上限。带单位的 duration 示例包括 `5m`、`1m` 和 `30m`。完整字段和默认值见 `configs/config.yaml.example`。
 
    上述 `database.postgres`、`app`、`llm` 和 `rag` 字段均可通过环境变量覆盖，或在无配置文件时直接提供。支持：
    - `DATABASE_POSTGRES_HOST`、`DATABASE_POSTGRES_PORT`、`DATABASE_POSTGRES_USER`、`DATABASE_POSTGRES_PASSWORD`、`DATABASE_POSTGRES_DBNAME`、`DATABASE_POSTGRES_SSLMODE`、`DATABASE_POSTGRES_ENABLE_FOREIGN_KEYS`
-   - `APP_LISTEN_ADDR`、`APP_CORS_ORIGINS`、`APP_MAX_CONCURRENT_GENERATIONS`、`APP_READ_HEADER_TIMEOUT`、`APP_READ_TIMEOUT`、`APP_WRITE_TIMEOUT`、`APP_IDLE_TIMEOUT`、`APP_GENERATION_TIMEOUT`、`APP_STARTUP_TIMEOUT`、`APP_SHUTDOWN_TIMEOUT`
+   - `APP_LISTEN_ADDR`、`APP_CORS_ORIGINS`、`APP_MAX_CONCURRENT_GENERATIONS`、`APP_READ_HEADER_TIMEOUT`、`APP_READ_TIMEOUT`、`APP_WRITE_TIMEOUT`、`APP_IDLE_TIMEOUT`、`APP_GENERATION_TIMEOUT`、`APP_DERIVED_TIMEOUT`、`APP_STARTUP_TIMEOUT`、`APP_SHUTDOWN_TIMEOUT`
    - `LLM_CHAT_API_KEY`、`LLM_CHAT_BASE_URL`、`LLM_CHAT_MODEL`、`LLM_CHAT_MAX_TOKENS`、`LLM_CHAT_TIMEOUT`
    - `LLM_REVIEWER_MODEL`、`LLM_REVIEWER_TEMPERATURE`（均可选；模型留空时继承 `LLM_CHAT_MODEL`，temperature 未设置时使用 provider 默认）
    - `LLM_EMBEDDING_API_KEY`、`LLM_EMBEDDING_BASE_URL`、`LLM_EMBEDDING_MODEL`、`LLM_EMBEDDING_TIMEOUT`
