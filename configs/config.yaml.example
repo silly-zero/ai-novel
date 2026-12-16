@@ -35,6 +35,14 @@ llm:
     model: ""
     # 未设置时使用 provider 默认；严格结构化 Reviewer 可显式设置为 0。
     temperature: null
+  # 可选：派生处理（记忆/角色/世界观抽取）的独立模型配置。
+  # 各字段留空时继承 llm.chat；用于把派生请求与正文写作分流或单独降低推理强度。
+  derived:
+    api_key: ""
+    base_url: ""
+    model: ""
+    max_tokens: 0
+    reasoning_effort: ""
   embedding:
     api_key: "your-api-key"
     base_url: "https://open.bigmodel.cn/api/paas/v4/"
@@ -44,6 +52,8 @@ llm:
 rag:
   min_similarity: 0.55
   candidate_limit: 100
+  # 候选窗口中保留最新记忆的条数；其余名额从更早记忆等距抽样，避免长篇早期记忆被截断。
+  recent_candidate_limit: 50
   result_limit: 4
   max_queries: 4
   max_context_memories: 8

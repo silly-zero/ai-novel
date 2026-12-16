@@ -371,3 +371,110 @@ func TestCodexPatchRejectedWhileGeneratingPostgres(t *testing.T) {
 		t.Fatalf("status=%d body=%s, want 409", rec.Code, rec.Body.String())
 	}
 }
+
+func TestChapterListOmitsContentWhileDetailIncludesItPostgres(t *testing.T) {
+	client, ctx := openCodexTestClient(t)
+	novelRow := createCodexTestNovel(t, ctx, client, 1, 2)
+	chapterRow, err := client.Chapter.Query().
+		Where(chapter.HasNovelWith(novel.ID(novelRow.ID)), chapter.OrderEQ(1)).
+		Only(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Chapter.UpdateOneID(chapterRow.ID).SetContent("第一章完整正文内容").Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	server := newServer(&generationTestEngine{}, client)
+
+	// 列表接口不返回正文。
+	listRec := httptest.NewRecorder()
+	server.router.ServeHTTP(listRec, httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/novels/%d/chapters", novelRow.ID),
+		nil,
+	))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", listRec.Code, listRec.Body.String())
+	}
+	if strings.Contains(listRec.Body.String(), "第一章完整正文内容") {
+		t.Fatalf("chapter list leaked content: %s", listRec.Body.String())
+	}
+	// 小说详情接口的 chapters 同样不带正文。
+	novelRec := httptest.NewRecorder()
+	server.router.ServeHTTP(novelRec, httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/novels/%d", novelRow.ID),
+		nil,
+	))
+	if novelRec.Code != http.StatusOK {
+		t.Fatalf("novel status=%d body=%s", novelRec.Code, novelRec.Body.String())
+	}
+	if strings.Contains(novelRec.Body.String(), "第一章完整正文内容") {
+		t.Fatalf("novel detail leaked chapter content: %s", novelRec.Body.String())
+	}
+	// 单章详情接口返回正文。
+	chapterRec := httptest.NewRecorder()
+	server.router.ServeHTTP(chapterRec, httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/chapters/%d", chapterRow.ID),
+		nil,
+	))
+	if chapterRec.Code != http.StatusOK {
+		t.Fatalf("chapter status=%d body=%s", chapterRec.Code, chapterRec.Body.String())
+	}
+	if !strings.Contains(chapterRec.Body.String(), "第一章完整正文内容") {
+		t.Fatalf("chapter detail missing content: %s", chapterRec.Body.String())
+	}
+}
+
+func TestExportNovelReturnsOrderedChaptersPostgres(t *testing.T) {
+	client, ctx := openCodexTestClient(t)
+	novelRow := createCodexTestNovel(t, ctx, client, 1, 2)
+	if err := client.Novel.UpdateOneID(novelRow.ID).SetTitle("导出的书").Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Chapter.Update().
+		Where(chapter.HasNovelWith(novel.ID(novelRow.ID)), chapter.OrderEQ(1)).
+		SetTitle("第一章 起").SetContent("甲章节正文").Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Chapter.Update().
+		Where(chapter.HasNovelWith(novel.ID(novelRow.ID)), chapter.OrderEQ(2)).
+		SetTitle("第二章 承").SetContent("乙章节正文").Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	server := newServer(&generationTestEngine{}, client)
+
+	rec := httptest.NewRecorder()
+	server.router.ServeHTTP(rec, httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/novels/%d/export?format=md", novelRow.ID),
+		nil,
+	))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/markdown") {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, ".md") {
+		t.Fatalf("Content-Disposition = %q", cd)
+	}
+	body := rec.Body.String()
+	firstIdx := strings.Index(body, "甲章节正文")
+	secondIdx := strings.Index(body, "乙章节正文")
+	if firstIdx < 0 || secondIdx < 0 || firstIdx > secondIdx {
+		t.Fatalf("export order wrong: %q", body)
+	}
+
+	// 不支持的格式应 400。
+	badRec := httptest.NewRecorder()
+	server.router.ServeHTTP(badRec, httptest.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("/api/v1/novels/%d/export?format=pdf", novelRow.ID),
+		nil,
+	))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad format status=%d", badRec.Code)
+	}
+}

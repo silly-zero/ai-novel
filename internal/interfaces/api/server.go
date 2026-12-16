@@ -28,6 +28,7 @@ import (
 	"github.com/ai-novel/studio/ent/worldstateversion"
 	"github.com/ai-novel/studio/internal/application/workflows"
 	"github.com/ai-novel/studio/internal/domain/agents"
+	modeldomain "github.com/ai-novel/studio/internal/domain/model"
 	domain "github.com/ai-novel/studio/internal/domain/novel"
 	databaseinfra "github.com/ai-novel/studio/internal/infrastructure/database"
 	llminfra "github.com/ai-novel/studio/internal/infrastructure/llm"
@@ -398,6 +399,7 @@ func newServerWithConfig(engine generationEngine, db *ent.Client, cfg ServerConf
 	s.router.Put("/api/v1/novels/{id}", s.HandleUpdateNovel)
 	s.router.Delete("/api/v1/novels/{id}", s.HandleDeleteNovel)
 	s.router.Get("/api/v1/novels/{id}/chapters", s.HandleListChapters)
+	s.router.Get("/api/v1/novels/{id}/export", s.HandleExportNovel)
 	s.router.Get("/api/v1/novels/{id}/outline", s.HandleGetOutline)
 	s.router.Post("/api/v1/novels/{id}/outline/phases", s.HandleCreateOutlinePhase)
 	s.router.Patch("/api/v1/novels/{id}/outline/phases/{phase_id}", s.HandlePatchOutlinePhase)
@@ -462,7 +464,7 @@ type ChapterItem struct {
 	ID               string    `json:"id"`
 	NovelID          string    `json:"novel_id"`
 	Title            string    `json:"title"`
-	Content          string    `json:"content"`
+	Content          string    `json:"content,omitempty"`
 	WordCount        int       `json:"word_count"`
 	Order            int       `json:"order"`
 	Status           string    `json:"status"`
@@ -519,6 +521,14 @@ func chapterItemFromRow(row *ent.Chapter, novelID string) ChapterItem {
 		CreatedAt:        row.CreatedAt,
 		UpdatedAt:        row.UpdatedAt,
 	}
+}
+
+// chapterListItemFromRow 构造不带正文的列表项。章节列表/小说详情的章节数组只用于目录展示与选择，
+// 正文按需通过 GET /api/v1/chapters/{id} 加载，避免长篇小说的列表响应随总字数线性膨胀。
+func chapterListItemFromRow(row *ent.Chapter, novelID string) ChapterItem {
+	item := chapterItemFromRow(row, novelID)
+	item.Content = ""
+	return item
 }
 
 func chapterDerivedRetryable(row *ent.Chapter) bool {
@@ -758,7 +768,7 @@ func (s *Server) HandleGetNovel(w http.ResponseWriter, r *http.Request) {
 
 	chapters := make([]ChapterItem, 0, len(row.Edges.Chapters))
 	for _, c := range row.Edges.Chapters {
-		chapters = append(chapters, chapterItemFromRow(c, item.ID))
+		chapters = append(chapters, chapterListItemFromRow(c, item.ID))
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -916,7 +926,7 @@ func (s *Server) HandleListChapters(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]ChapterItem, 0, len(rows))
 	for _, c := range rows {
-		items = append(items, chapterItemFromRow(c, strconv.Itoa(novelID)))
+		items = append(items, chapterListItemFromRow(c, strconv.Itoa(novelID)))
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
@@ -1440,13 +1450,14 @@ const (
 )
 
 type generationResult struct {
-	GenerationID string           `json:"generation_id"`
-	Status       generationStatus `json:"status"`
-	Message      string           `json:"message,omitempty"`
-	ErrorCode    string           `json:"error_code,omitempty"`
-	ChapterID    string           `json:"chapter_id,omitempty"`
-	ChapterIDs   []string         `json:"chapter_ids,omitempty"`
-	Persisted    bool             `json:"persisted,omitempty"`
+	GenerationID string                  `json:"generation_id"`
+	Status       generationStatus        `json:"status"`
+	Message      string                  `json:"message,omitempty"`
+	ErrorCode    string                  `json:"error_code,omitempty"`
+	ChapterID    string                  `json:"chapter_id,omitempty"`
+	ChapterIDs   []string                `json:"chapter_ids,omitempty"`
+	Persisted    bool                    `json:"persisted,omitempty"`
+	Usage        *modeldomain.TokenUsage `json:"usage,omitempty"`
 }
 
 func (s *Server) HandleCancelGeneration(
@@ -1537,6 +1548,9 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 	}
 	deadlineCtx, deadlineCancel := context.WithTimeout(r.Context(), s.config.GenerationTimeout)
 	defer deadlineCancel()
+	// 请求级用量记录器：适配器通过 ctx 上报每次模型调用的 token 用量，终态时汇总返回。
+	usageRecorder := &modeldomain.UsageRecorder{}
+	deadlineCtx = modeldomain.WithUsageRecorder(deadlineCtx, usageRecorder)
 	generationCtx, cancelGeneration := context.WithCancelCause(deadlineCtx)
 	defer cancelGeneration(context.Canceled)
 	if !s.generationGuard.acquire(
@@ -1594,6 +1608,7 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			runErr,
 			finalState,
 		)
+		result.Usage = usageSnapshot(usageRecorder)
 		s.generationGuard.release(novelIDInt, generationID)
 		leaseOwnedByHandler = false
 		s.modelCapacity.release()
@@ -1885,6 +1900,7 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 
 		s.generationGuard.release(novelIDInt, generationID)
 		s.modelCapacity.release()
+		result.Usage = usageSnapshot(usageRecorder)
 		resultChan <- result
 	}()
 
@@ -1899,7 +1915,7 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if protocolFailed {
-				result = generationResult{GenerationID: generationID, Status: generationStatusError, Message: "生成连接协议异常", ErrorCode: "generation_protocol_error"}
+				result = generationResult{GenerationID: generationID, Status: generationStatusError, Message: "生成连接协议异常", ErrorCode: "generation_protocol_error", Usage: result.Usage}
 			}
 			if terminalErr := sse.terminal(result); terminalErr != nil {
 				logGenerationDiagnostic(generationID, "terminal_delivery", "error", "terminal_delivery_failed", nil)

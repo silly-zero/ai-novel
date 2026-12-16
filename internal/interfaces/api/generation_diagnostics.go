@@ -12,6 +12,7 @@ import (
 
 	"github.com/ai-novel/studio/internal/application/workflows"
 	"github.com/ai-novel/studio/internal/domain/agents"
+	modeldomain "github.com/ai-novel/studio/internal/domain/model"
 	llminfra "github.com/ai-novel/studio/internal/infrastructure/llm"
 )
 
@@ -315,6 +316,18 @@ func publicGenerationError(err error) (string, string) {
 		}
 	}
 	return "generation_failed", "生成失败，请重试"
+}
+
+// usageSnapshot 把记录器的累计用量转成可序列化结果；全为 0（未上报 usage）时返回 nil，避免无意义的字段。
+func usageSnapshot(recorder *modeldomain.UsageRecorder) *modeldomain.TokenUsage {
+	if recorder == nil {
+		return nil
+	}
+	usage := recorder.Snapshot()
+	if usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+		return nil
+	}
+	return &usage
 }
 
 func classifyGenerationResult(

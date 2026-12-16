@@ -697,3 +697,37 @@ func TestOpenAIAdapterStreamGenerateProcessesContentBeforeReceiveError(t *testin
 		t.Fatalf("content = %q, want %q", content, "最后一段")
 	}
 }
+
+func TestOpenAIAdapterReportsUsageFromStreamAndGenerate(t *testing.T) {
+	// 流式：最后一条消息携带 ResponseMeta.Usage。
+	streamMsg := schema.AssistantMessage("正文", nil)
+	streamMsg.ResponseMeta = &schema.ResponseMeta{
+		FinishReason: "stop",
+		Usage:        &schema.TokenUsage{PromptTokens: 100, CompletionTokens: 200, TotalTokens: 300},
+	}
+	adapter := &OpenAIAdapter{chatModel: &adapterTestChatModel{stream: schema.StreamReaderFromArray([]*schema.Message{streamMsg})}}
+	recorder := &modeldomain.UsageRecorder{}
+	ctx := modeldomain.WithUsageRecorder(context.Background(), recorder)
+	if err := adapter.StreamGenerate(ctx, "system", "user", func(string) error { return nil }); err != nil {
+		t.Fatalf("StreamGenerate error = %v", err)
+	}
+	if got := recorder.Snapshot(); got.TotalTokens != 300 || got.PromptTokens != 100 || got.CompletionTokens != 200 {
+		t.Fatalf("stream usage = %#v, want 100/200/300", got)
+	}
+
+	// 非流式 Generate 同样上报。
+	genMsg := schema.AssistantMessage("正文", nil)
+	genMsg.ResponseMeta = &schema.ResponseMeta{
+		FinishReason: "stop",
+		Usage:        &schema.TokenUsage{PromptTokens: 10, CompletionTokens: 20, TotalTokens: 30},
+	}
+	genAdapter := &OpenAIAdapter{chatModel: &adapterTestChatModel{generateResults: []generateTestResult{{message: genMsg}}}}
+	genRecorder := &modeldomain.UsageRecorder{}
+	genCtx := modeldomain.WithUsageRecorder(context.Background(), genRecorder)
+	if _, err := genAdapter.Generate(genCtx, "system", "user"); err != nil {
+		t.Fatalf("Generate error = %v", err)
+	}
+	if got := genRecorder.Snapshot(); got.TotalTokens != 30 {
+		t.Fatalf("generate usage = %#v, want total 30", got)
+	}
+}

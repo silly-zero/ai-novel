@@ -5,3 +5,6 @@ configs/config.yaml
 !.env.example
 docs/
 .claude
+# 本地编译产物
+/main
+/server

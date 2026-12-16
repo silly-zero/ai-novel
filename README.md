@@ -28,9 +28,9 @@
 - **RAG 系统**:
   - **Embedding**: 默认使用智谱 OpenAI-compatible API 的 `embedding-3` 模型。
   - **Vector Store**: 采用 PostgreSQL 持久化 JSON 向量，并在 Go 中执行有界的余弦相似度检索。
-- **实时生成与 EventBus**:
+- **实时生成与后处理**:
   - Writer 的正文 Token 与 Retry 通过请求级同步 Sink 有序推送到 SSE，支持背压和取消。
-  - 章节成功持久化后发布 `chapter.generated`；订阅处理器并行执行，`Publish` 等待全部处理器结束并聚合错误。
+  - 章节成功持久化后触发 `chapter.generated` 后处理：记忆摘要、角色/关系、世界观三个派生处理器**并发执行**（派生任务表记录每次尝试，可重试/对账），`Publish` 等待全部处理器结束并聚合错误。默认装配 `DerivedOrchestrator`；EventBus 作为兼容实现保留在 `infrastructure/eventbus`。
 
 ### 🔌 本地服务边界
 
@@ -62,7 +62,6 @@ ai-novel/
 │   │   └── vectorstore/       # 向量数据库实现 (EntStore)
 │   └── interfaces/            # 接口层：外部通信
 │       └── api/               # RESTful / SSE 流式接口实现
-├── pkg/                       # 公共工具库
 └── README.md
 ```
 
@@ -73,7 +72,7 @@ ai-novel/
 - **ORM**: [Ent](https://entgo.io/) (Facebook 开源)
 - **配置管理**: Viper (YAML + 环境变量支持)
 - **LLM 组件**: Eino-ext OpenAI-compatible 适配器（默认使用智谱 API，可替换兼容服务的 endpoint、model 和凭据）
-- **事件机制**: 进程内同步并行 EventBus
+- **事件机制**: 进程内事件契约 + `DerivedOrchestrator` 并发派生处理
 - **数据库**: PostgreSQL (支持数据持久化)
 
 ## 📦 快速开始
@@ -125,8 +124,9 @@ ai-novel/
    - `APP_LISTEN_ADDR`、`APP_CORS_ORIGINS`、`APP_MAX_CONCURRENT_GENERATIONS`、`APP_READ_HEADER_TIMEOUT`、`APP_READ_TIMEOUT`、`APP_WRITE_TIMEOUT`、`APP_IDLE_TIMEOUT`、`APP_GENERATION_TIMEOUT`、`APP_DERIVED_TIMEOUT`、`APP_STARTUP_TIMEOUT`、`APP_SHUTDOWN_TIMEOUT`
    - `LLM_CHAT_API_KEY`、`LLM_CHAT_BASE_URL`、`LLM_CHAT_MODEL`、`LLM_CHAT_MAX_TOKENS`、`LLM_CHAT_TIMEOUT`
    - `LLM_REVIEWER_MODEL`、`LLM_REVIEWER_TEMPERATURE`（均可选；模型留空时继承 `LLM_CHAT_MODEL`，temperature 未设置时使用 provider 默认）
+   - `LLM_DERIVED_API_KEY`、`LLM_DERIVED_BASE_URL`、`LLM_DERIVED_MODEL`、`LLM_DERIVED_MAX_TOKENS`（均可选；派生处理即记忆/角色/世界观抽取的独立模型配置，留空时继承 `llm.chat`）
    - `LLM_EMBEDDING_API_KEY`、`LLM_EMBEDDING_BASE_URL`、`LLM_EMBEDDING_MODEL`、`LLM_EMBEDDING_TIMEOUT`
-   - `RAG_MIN_SIMILARITY`、`RAG_CANDIDATE_LIMIT`、`RAG_RESULT_LIMIT`、`RAG_MAX_QUERIES`、`RAG_MAX_CONTEXT_MEMORIES`
+   - `RAG_MIN_SIMILARITY`、`RAG_CANDIDATE_LIMIT`、`RAG_RECENT_CANDIDATE_LIMIT`、`RAG_RESULT_LIMIT`、`RAG_MAX_QUERIES`、`RAG_MAX_CONTEXT_MEMORIES`
 
    数据库环境变量会覆盖 YAML；`DATABASE_POSTGRES_PASSWORD` 可以为空，但仅适用于本地已配置无需密码认证的 PostgreSQL。端口必须为 `1..65535`，`sslmode` 支持 `disable`、`allow`、`prefer`、`require`、`verify-ca`、`verify-full`。只读诊断命令的 `--dsn` / `AI_NOVEL_POSTGRES_DSN` 不参与服务启动配置，也不会触发建库或迁移。
 
@@ -186,3 +186,7 @@ ai-novel/
 - [x] 优化 Librarian 检索算法 (支持智能检索计划与结构化档案提取)
 - [x] 实现 Graph RAG (基于角色关系网 + 结构化设定库 + 向量记忆的混合检索)
 - [x] 实现 Human-in-the-loop：新增 editor_notes 与 manual_context，支持“人工干预/共创”
+- [x] 实现设定集 API 与页面：查看/编辑角色卡、关系、世界观，删除前情记忆
+- [x] 实现小说导出（TXT / Markdown）
+- [x] 实现记忆检索候选窗口（最新记忆 + 早期记忆等距抽样）
+- [x] 生成终态返回 token 用量（usage），派生处理器并发执行

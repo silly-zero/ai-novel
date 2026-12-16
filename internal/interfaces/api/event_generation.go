@@ -11,6 +11,7 @@ import (
 
 	"github.com/ai-novel/studio/internal/application/workflows"
 	"github.com/ai-novel/studio/internal/domain/agents"
+	modeldomain "github.com/ai-novel/studio/internal/domain/model"
 )
 
 type continuousSegmentEngine interface {
@@ -36,6 +37,8 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	}
 	generationBase, deadlineCancel := context.WithTimeout(r.Context(), s.config.GenerationTimeout)
 	defer deadlineCancel()
+	usageRecorder := &modeldomain.UsageRecorder{}
+	generationBase = modeldomain.WithUsageRecorder(generationBase, usageRecorder)
 	generationCtx, cancel := context.WithCancelCause(generationBase)
 	defer cancel(context.Canceled)
 	if !s.generationGuard.acquire(novelID, generationID, generationCtx, cancel) {
@@ -306,6 +309,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			Status:       generationStatusError,
 			Message:      fmt.Sprintf("第 %d 章生成失败，请重试", failedChapterIndex),
 			ErrorCode:    publicErrorCode(partialErr),
+			Usage:        usageSnapshot(usageRecorder),
 		})
 		return
 	}
@@ -332,6 +336,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 				Status:       generationStatusError,
 				Message:      fmt.Sprintf("第 %d 章生成失败，已完成章节也未能保存", failedChapterIndex),
 				ErrorCode:    publicErrorCode(partialErr),
+				Usage:        usageSnapshot(usageRecorder),
 			})
 			return
 		}
@@ -377,6 +382,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			ChapterID:    ids[0],
 			ChapterIDs:   ids,
 			Persisted:    true,
+			Usage:        usageSnapshot(usageRecorder),
 		}); err != nil {
 			logGenerationDiagnostic(generationID, "terminal_delivery", "error", "terminal_delivery_failed", nil)
 		}
@@ -389,6 +395,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		ChapterID:    ids[0],
 		ChapterIDs:   ids,
 		Persisted:    true,
+		Usage:        usageSnapshot(usageRecorder),
 	}); err != nil {
 		logGenerationDiagnostic(generationID, "terminal_delivery", "error", "terminal_delivery_failed", nil)
 	}

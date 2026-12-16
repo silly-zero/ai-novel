@@ -66,17 +66,82 @@ func (s *MemoryVectorStore) Search(
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	candidates := make([]*memory.MemoryEntry, 0, options.CandidateLimit)
-	for index := len(s.entries) - 1; index >= 0 && len(candidates) < options.CandidateLimit; index-- {
+	// entries 按写入顺序（旧→新）排列；eligible 收集该小说当前章之前的所有合法记忆。
+	eligible := make([]*memory.MemoryEntry, 0, len(s.entries))
+	for index := len(s.entries) - 1; index >= 0; index-- {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		entry := s.entries[index]
 		if entry != nil && entry.NovelID == novelID && memoryEntryWithinChapterBoundary(entry, options) {
-			candidates = append(candidates, entry)
+			eligible = append(eligible, entry)
 		}
 	}
+	candidates := make([]*memory.MemoryEntry, 0, options.CandidateLimit)
+	for _, index := range selectCandidateWindow(len(eligible), options) {
+		candidates = append(candidates, eligible[index])
+	}
 	return rankCandidates(ctx, queryVector, candidates, options)
+}
+
+// selectCandidateWindow 从按新→旧排序的合法记忆（长度 total）中选出候选窗口下标。
+// RecentCandidateLimit<=0 或候选总量不超过上限时，直接取最新 CandidateLimit 条（保持旧行为）。
+// 否则保留最新 RecentCandidateLimit 条，再从更早的记忆中等距抽样填满剩余名额，
+// 让长篇小说早期章节的记忆也有机会进入相似度排序。
+func selectCandidateWindow(total int, options memory.SearchOptions) []int {
+	limit := options.CandidateLimit
+	if limit <= 0 || total <= limit {
+		indices := make([]int, total)
+		for i := range indices {
+			indices[i] = i
+		}
+		return indices
+	}
+	recent := options.RecentCandidateLimit
+	if recent <= 0 || recent >= limit {
+		indices := make([]int, limit)
+		for i := range indices {
+			indices[i] = i
+		}
+		return indices
+	}
+	if recent > total {
+		recent = total
+	}
+	indices := make([]int, 0, limit)
+	for i := 0; i < recent; i++ {
+		indices = append(indices, i)
+	}
+	olderCount := total - recent
+	remaining := limit - recent
+	if remaining <= 0 || olderCount <= 0 {
+		return indices
+	}
+	if olderCount <= remaining {
+		for i := recent; i < total; i++ {
+			indices = append(indices, i)
+		}
+		return indices
+	}
+	// 等距抽样：把 older 切成 remaining 段，取每段中点，保证覆盖到最早期记忆。
+	for i := 0; i < remaining; i++ {
+		index := recent + (i*olderCount+olderCount/2)/remaining
+		if index >= total {
+			index = total - 1
+		}
+		indices = append(indices, index)
+	}
+	return indices
+}
+
+// selectCandidateIDs 与 selectCandidateWindow 等价，作用于有序 ID 切片。
+func selectCandidateIDs(orderedIDs []int, options memory.SearchOptions) []int {
+	indices := selectCandidateWindow(len(orderedIDs), options)
+	result := make([]int, 0, len(indices))
+	for _, index := range indices {
+		result = append(result, orderedIDs[index])
+	}
+	return result
 }
 
 func memoryEntryWithinChapterBoundary(entry *memory.MemoryEntry, options memory.SearchOptions) bool {

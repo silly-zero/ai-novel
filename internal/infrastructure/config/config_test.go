@@ -50,12 +50,17 @@ var environmentKeys = []string{
 	"LLM_CHAT_TIMEOUT",
 	"LLM_REVIEWER_MODEL",
 	"LLM_REVIEWER_TEMPERATURE",
+	"LLM_DERIVED_API_KEY",
+	"LLM_DERIVED_BASE_URL",
+	"LLM_DERIVED_MODEL",
+	"LLM_DERIVED_MAX_TOKENS",
 	"LLM_EMBEDDING_API_KEY",
 	"LLM_EMBEDDING_BASE_URL",
 	"LLM_EMBEDDING_MODEL",
 	"LLM_EMBEDDING_TIMEOUT",
 	"RAG_MIN_SIMILARITY",
 	"RAG_CANDIDATE_LIMIT",
+	"RAG_RECENT_CANDIDATE_LIMIT",
 	"RAG_RESULT_LIMIT",
 	"RAG_MAX_QUERIES",
 	"RAG_MAX_CONTEXT_MEMORIES",
@@ -123,6 +128,7 @@ func TestLoadConfigReadsSplitModelConfiguration(t *testing.T) {
 		t.Fatalf("embedding config = %#v", cfg.LLM.Embedding)
 	}
 	if cfg.RAG.MinSimilarity != 0.55 || cfg.RAG.CandidateLimit != 100 ||
+		cfg.RAG.RecentCandidateLimit != 50 ||
 		cfg.RAG.ResultLimit != 4 || cfg.RAG.MaxQueries != 4 ||
 		cfg.RAG.MaxContextMemories != 8 {
 		t.Fatalf("rag defaults = %#v", cfg.RAG)
@@ -367,6 +373,7 @@ func TestLoadConfigReadsRAGConfiguration(t *testing.T) {
 rag:
   min_similarity: 0.6
   candidate_limit: 20
+  recent_candidate_limit: 12
   result_limit: 2
   max_queries: 3
   max_context_memories: 4
@@ -374,7 +381,7 @@ rag:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.RAG.MinSimilarity != 0.6 || cfg.RAG.CandidateLimit != 20 || cfg.RAG.ResultLimit != 2 || cfg.RAG.MaxQueries != 3 || cfg.RAG.MaxContextMemories != 4 {
+	if cfg.RAG.MinSimilarity != 0.6 || cfg.RAG.CandidateLimit != 20 || cfg.RAG.RecentCandidateLimit != 12 || cfg.RAG.ResultLimit != 2 || cfg.RAG.MaxQueries != 3 || cfg.RAG.MaxContextMemories != 4 {
 		t.Fatalf("rag yaml config = %#v", cfg.RAG)
 	}
 }
@@ -383,6 +390,7 @@ func TestLoadConfigRAGEnvironmentOverridesYAML(t *testing.T) {
 	unsetTestEnvironment(t)
 	t.Setenv("RAG_MIN_SIMILARITY", "0.7")
 	t.Setenv("RAG_CANDIDATE_LIMIT", "25")
+	t.Setenv("RAG_RECENT_CANDIDATE_LIMIT", "15")
 	t.Setenv("RAG_RESULT_LIMIT", "3")
 	t.Setenv("RAG_MAX_QUERIES", "2")
 	t.Setenv("RAG_MAX_CONTEXT_MEMORIES", "5")
@@ -401,7 +409,7 @@ rag:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.RAG.MinSimilarity != 0.7 || cfg.RAG.CandidateLimit != 25 || cfg.RAG.ResultLimit != 3 || cfg.RAG.MaxQueries != 2 || cfg.RAG.MaxContextMemories != 5 {
+	if cfg.RAG.MinSimilarity != 0.7 || cfg.RAG.CandidateLimit != 25 || cfg.RAG.RecentCandidateLimit != 15 || cfg.RAG.ResultLimit != 3 || cfg.RAG.MaxQueries != 2 || cfg.RAG.MaxContextMemories != 5 {
 		t.Fatalf("rag config = %#v", cfg.RAG)
 	}
 }
@@ -419,6 +427,7 @@ func TestLoadConfigRejectsInvalidRAGConfiguration(t *testing.T) {
 		{key: "RAG_MIN_SIMILARITY", value: "-0.1", wantErr: "rag.min_similarity"},
 		{key: "RAG_MIN_SIMILARITY", value: "1.1", wantErr: "rag.min_similarity"},
 		{key: "RAG_CANDIDATE_LIMIT", value: "0", wantErr: "rag.candidate_limit"},
+		{key: "RAG_RECENT_CANDIDATE_LIMIT", value: "0", wantErr: "rag.recent_candidate_limit"},
 		{key: "RAG_RESULT_LIMIT", value: "-1", wantErr: "rag.result_limit"},
 		{key: "RAG_MAX_QUERIES", value: "1.5", wantErr: "rag.max_queries"},
 		{key: "RAG_MAX_CONTEXT_MEMORIES", value: "true", wantErr: "rag.max_context_memories"},
@@ -452,5 +461,27 @@ llm:
 `)
 	if err == nil || !strings.Contains(err.Error(), "llm.chat.max_tokens") {
 		t.Fatalf("error = %v, want missing new chat config", err)
+	}
+}
+
+func TestLoadConfigDerivedModelEnvironmentOverridesYAML(t *testing.T) {
+	unsetTestEnvironment(t)
+	t.Setenv("LLM_DERIVED_MODEL", "derived-env-model")
+	t.Setenv("LLM_DERIVED_MAX_TOKENS", "2048")
+	dir := t.TempDir()
+	content := strings.Replace(validConfig, "  embedding:\n", "  derived:\n    model: derived-yaml-model\n  embedding:\n", 1)
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LLM.Derived.Model != "derived-env-model" || cfg.LLM.Derived.MaxTokens != 2048 {
+		t.Fatalf("derived config = %#v", cfg.LLM.Derived)
+	}
+	// 未提供的派生字段应回落到 chat。
+	if cfg.LLM.Derived.APIKey != cfg.LLM.Chat.APIKey || cfg.LLM.Derived.BaseURL != cfg.LLM.Chat.BaseURL {
+		t.Fatalf("derived fallback = %#v, chat = %#v", cfg.LLM.Derived, cfg.LLM.Chat)
 	}
 }

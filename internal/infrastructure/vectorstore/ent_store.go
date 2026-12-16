@@ -122,6 +122,49 @@ func (s *EntVectorStore) Search(
 	if err := validateSearch(queryVector, options); err != nil {
 		return nil, err
 	}
+	// 先只取候选 ID 与排序（不加载 embedding），选出候选窗口后再按 ID 取完整记录，
+	// 避免为长篇小说把全部向量读进内存。
+	orderedIDs, err := s.candidateIDs(ctx, novelID, options)
+	if err != nil {
+		return nil, err
+	}
+	windowIDs := selectCandidateIDs(orderedIDs, options)
+	if len(windowIDs) == 0 {
+		return rankCandidates(ctx, queryVector, nil, options)
+	}
+	rows, err := s.client.MemoryEntry.Query().
+		Where(memoryentry.IDIn(windowIDs...)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load memory entries: %w", err)
+	}
+	byID := make(map[int]*memory.MemoryEntry, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = &memory.MemoryEntry{
+			ID:        fmt.Sprintf("%d", row.ID),
+			DedupeKey: row.DedupeKey,
+			NovelID:   row.NovelID,
+			Content:   row.Content,
+			Metadata:  row.Metadata,
+			Embedding: row.Embedding,
+		}
+	}
+	candidates := make([]*memory.MemoryEntry, 0, len(windowIDs))
+	for _, id := range windowIDs {
+		if entry := byID[id]; entry != nil {
+			candidates = append(candidates, entry)
+		}
+	}
+	return rankCandidates(ctx, queryVector, candidates, options)
+}
+
+// candidateIDs 返回该小说当前章之前、按新→旧排序的合法记忆 ID。
+// 复用与内存实现相同的章节边界判定，保证两者行为一致。
+func (s *EntVectorStore) candidateIDs(
+	ctx context.Context,
+	novelID string,
+	options memory.SearchOptions,
+) ([]int, error) {
 	query := s.client.MemoryEntry.Query().
 		Where(memoryentry.NovelID(novelID)).
 		Order(
@@ -136,28 +179,17 @@ func (s *EntVectorStore) Search(
 			))
 		}))
 	}
-	rows, err := query.Limit(options.CandidateLimit).All(ctx)
+	rows, err := query.Select(memoryentry.FieldID, memoryentry.FieldMetadata).All(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query memory entries: %w", err)
+		return nil, fmt.Errorf("failed to query memory candidates: %w", err)
 	}
-
-	candidates := make([]*memory.MemoryEntry, 0, min(len(rows), options.CandidateLimit))
+	ids := make([]int, 0, len(rows))
 	for _, row := range rows {
-		entry := &memory.MemoryEntry{
-			ID:        fmt.Sprintf("%d", row.ID),
-			DedupeKey: row.DedupeKey,
-			NovelID:   row.NovelID,
-			Content:   row.Content,
-			Metadata:  row.Metadata,
-			Embedding: row.Embedding,
-		}
+		entry := &memory.MemoryEntry{Metadata: row.Metadata}
 		if !memoryEntryWithinChapterBoundary(entry, options) {
 			continue
 		}
-		candidates = append(candidates, entry)
-		if len(candidates) == options.CandidateLimit {
-			break
-		}
+		ids = append(ids, row.ID)
 	}
-	return rankCandidates(ctx, queryVector, candidates, options)
+	return ids, nil
 }

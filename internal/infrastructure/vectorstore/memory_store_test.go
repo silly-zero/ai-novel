@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -310,5 +311,85 @@ func TestMemoryVectorStoreHonorsCancelledContext(t *testing.T) {
 	}
 	if err := store.Add(ctx, []*memory.MemoryEntry{{Embedding: []float32{1}}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Add error = %v, want context.Canceled", err)
+	}
+}
+
+func TestSelectCandidateWindowSamplesOlderMemories(t *testing.T) {
+	// 20 条合法记忆（新→旧），候选上限 6，保留最新 3 条，其余 3 个名额从更早记忆中抽样。
+	eligible := make([]*memory.MemoryEntry, 0, 20)
+	for i := 0; i < 20; i++ {
+		eligible = append(eligible, &memory.MemoryEntry{ID: fmt.Sprintf("m%02d", i)})
+	}
+	options := memory.SearchOptions{CandidateLimit: 6, RecentCandidateLimit: 3, ResultLimit: 1, MinSimilarity: 0}
+	indices := selectCandidateWindow(len(eligible), options)
+	if len(indices) != 6 {
+		t.Fatalf("window size = %d, want 6", len(indices))
+	}
+	for i, want := range []int{0, 1, 2} {
+		if indices[i] != want {
+			t.Fatalf("recent window indices = %v, want first three to be [0 1 2]", indices[:3])
+		}
+	}
+	// 必须抽到更早期（下标 >= 3）的记忆，且最早期区间也要有覆盖。
+	maxIndex := -1
+	for _, index := range indices[3:] {
+		if index < 3 {
+			t.Fatalf("sampled index %d overlaps recent window", index)
+		}
+		if index > maxIndex {
+			maxIndex = index
+		}
+	}
+	if maxIndex < 10 {
+		t.Fatalf("sampling did not cover older memories: indices = %v", indices)
+	}
+}
+
+func TestSelectCandidateWindowKeepsLegacyBehaviorWithoutRecentLimit(t *testing.T) {
+	options := memory.SearchOptions{CandidateLimit: 3, ResultLimit: 1, MinSimilarity: 0}
+	indices := selectCandidateWindow(10, options)
+	if len(indices) != 3 || indices[0] != 0 || indices[1] != 1 || indices[2] != 2 {
+		t.Fatalf("indices = %v, want [0 1 2]", indices)
+	}
+}
+
+func TestMemoryVectorStoreSearchReachesEarlyMemoryWithRecentWindow(t *testing.T) {
+	store := NewMemoryVectorStore()
+	entries := make([]*memory.MemoryEntry, 0, 12)
+	for i := 0; i < 12; i++ {
+		entries = append(entries, &memory.MemoryEntry{
+			ID:        fmt.Sprintf("chapter-%02d", i+1),
+			NovelID:   "novel",
+			Content:   fmt.Sprintf("记忆%d", i+1),
+			Metadata:  map[string]any{"chapter_index": i + 1, "chapter_status": "Draft"},
+			Embedding: []float32{1, 0},
+		})
+	}
+	if err := store.Add(context.Background(), entries); err != nil {
+		t.Fatal(err)
+	}
+	// 候选上限 4，只保留最新 2 条（第11、12章）+ 从更早记忆抽样 2 条；
+	// 抽样应覆盖到近期窗口之外的早期章节（第8章、第3章），而不是只取最新的4章。
+	results, err := store.Search(context.Background(), "novel", []float32{1, 0}, memory.SearchOptions{
+		CandidateLimit:       4,
+		RecentCandidateLimit: 2,
+		ResultLimit:          4,
+		MinSimilarity:        0,
+		BeforeChapterIndex:   13,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 4 {
+		t.Fatalf("result count = %d, want 4", len(results))
+	}
+	foundEarly := false
+	for _, result := range results {
+		if chapterIndex, ok := memoryChapterIndex(result.Entry.Metadata["chapter_index"]); ok && chapterIndex <= 8 {
+			foundEarly = true
+		}
+	}
+	if !foundEarly {
+		t.Fatalf("results did not include early memory: %#v", results)
 	}
 }

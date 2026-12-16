@@ -188,9 +188,10 @@ func run() error {
 	reviewer := agents.NewReviewerAgent(reviewerLLM)
 	librarian := agents.NewLibrarianAgent(llmAdapter, embedder, vStore, charRepo, worldRepo, agents.LibrarianConfig{
 		SearchOptions: memory.SearchOptions{
-			CandidateLimit: cfg.RAG.CandidateLimit,
-			ResultLimit:    cfg.RAG.ResultLimit,
-			MinSimilarity:  cfg.RAG.MinSimilarity,
+			CandidateLimit:       cfg.RAG.CandidateLimit,
+			RecentCandidateLimit: cfg.RAG.RecentCandidateLimit,
+			ResultLimit:          cfg.RAG.ResultLimit,
+			MinSimilarity:        cfg.RAG.MinSimilarity,
 		},
 		MaxQueries:         cfg.RAG.MaxQueries,
 		MaxContextMemories: cfg.RAG.MaxContextMemories,

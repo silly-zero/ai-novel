@@ -17,6 +17,7 @@ import (
 	"github.com/ai-novel/studio/ent"
 	"github.com/ai-novel/studio/internal/application/workflows"
 	"github.com/ai-novel/studio/internal/domain/agents"
+	modeldomain "github.com/ai-novel/studio/internal/domain/model"
 	domain "github.com/ai-novel/studio/internal/domain/novel"
 	llminfra "github.com/ai-novel/studio/internal/infrastructure/llm"
 )
@@ -3509,5 +3510,38 @@ func TestDerivedTimeoutFallsBackToGenerationTimeout(t *testing.T) {
 	}
 	if remaining := time.Until(deadline); remaining < 2*time.Second {
 		t.Fatalf("fallback budget = %v, want ~GenerationTimeout", remaining)
+	}
+}
+
+func TestHandleGenerateChapterTerminalIncludesUsage(t *testing.T) {
+	// 引擎在 ctx 上通过 ReportUsage 上报用量，终态应汇总返回 usage。
+	engine := &generationTestEngine{run: func(ctx context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+		modeldomain.ReportUsage(ctx, modeldomain.TokenUsage{PromptTokens: 1200, CompletionTokens: 800, TotalTokens: 2000})
+		state.Draft = validGeneratedContent()
+		state.IsApproved = true
+		return state, nil
+	}}
+	server := newServer(engine, nil)
+	recorder := httptest.NewRecorder()
+	server.HandleGenerateChapter(recorder, generateRequest(context.Background(), "7", 1))
+
+	terminal := generationTerminalFromSSE(t, recorder.Body.String())
+	if terminal.Usage == nil || terminal.Usage.TotalTokens != 2000 || terminal.Usage.PromptTokens != 1200 || terminal.Usage.CompletionTokens != 800 {
+		t.Fatalf("terminal usage = %#v, want 1200/800/2000", terminal.Usage)
+	}
+}
+
+func TestHandleGenerateChapterTerminalOmitsUsageWhenUnreported(t *testing.T) {
+	engine := &generationTestEngine{run: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+		state.Draft = validGeneratedContent()
+		state.IsApproved = true
+		return state, nil
+	}}
+	server := newServer(engine, nil)
+	recorder := httptest.NewRecorder()
+	server.HandleGenerateChapter(recorder, generateRequest(context.Background(), "7", 1))
+
+	if strings.Contains(recorder.Body.String(), `"usage"`) {
+		t.Fatalf("terminal included empty usage: %s", recorder.Body.String())
 	}
 }

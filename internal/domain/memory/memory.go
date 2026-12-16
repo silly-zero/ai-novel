@@ -26,6 +26,9 @@ type SearchOptions struct {
 	ResultLimit        int
 	MinSimilarity      float32
 	BeforeChapterIndex int
+	// RecentCandidateLimit 指定候选窗口中「最新记忆」的保留条数（<=0 表示全部取最新）。
+	// 超出部分从更早的合法记忆中均匀抽样，避免长篇小说早期记忆因只看最新 N 条而永远进不了候选。
+	RecentCandidateLimit int
 }
 
 type SearchResult struct {

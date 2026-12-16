@@ -219,7 +219,37 @@ func (a *OpenAIAdapter) doChatCompletion(ctx context.Context, endpoint string, b
 	if len(parsed.Choices) == 0 || strings.TrimSpace(parsed.Choices[0].Message.Content) == "" {
 		return "", &ModelResponseError{}
 	}
+	reportHTTPUsage(ctx, parsed.Usage)
 	return strings.TrimSpace(parsed.Choices[0].Message.Content), nil
+}
+
+// reportHTTPUsage 把原生 HTTP 响应里的 usage 上报到 ctx 上的用量记录器。
+func reportHTTPUsage(ctx context.Context, usage *struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}) {
+	if usage == nil {
+		return
+	}
+	modeldomain.ReportUsage(ctx, modeldomain.TokenUsage{
+		PromptTokens:     usage.PromptTokens,
+		CompletionTokens: usage.CompletionTokens,
+		TotalTokens:      usage.TotalTokens,
+	})
+}
+
+// reportMessageUsage 把 eino 消息的 ResponseMeta.Usage 上报到 ctx 上的用量记录器。
+func reportMessageUsage(ctx context.Context, msg *schema.Message) {
+	if msg == nil || msg.ResponseMeta == nil || msg.ResponseMeta.Usage == nil {
+		return
+	}
+	usage := msg.ResponseMeta.Usage
+	modeldomain.ReportUsage(ctx, modeldomain.TokenUsage{
+		PromptTokens:     usage.PromptTokens,
+		CompletionTokens: usage.CompletionTokens,
+		TotalTokens:      usage.TotalTokens,
+	})
 }
 
 type chatCompletionResponse struct {
@@ -230,6 +260,11 @@ type chatCompletionResponse struct {
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
@@ -281,6 +316,7 @@ func (a *OpenAIAdapter) generate(
 	if err != nil {
 		return "", err
 	}
+	reportMessageUsage(ctx, resp)
 	return resp.Content, nil
 }
 
@@ -359,6 +395,7 @@ func (a *OpenAIAdapter) streamGenerateAttempt(
 		if msg != nil && msg.ResponseMeta != nil && msg.ResponseMeta.FinishReason != "" {
 			finishReason = msg.ResponseMeta.FinishReason
 		}
+		reportMessageUsage(ctx, msg)
 		if msg != nil && msg.Content != "" {
 			content := msg.Content
 			if !result.contentDelivered {

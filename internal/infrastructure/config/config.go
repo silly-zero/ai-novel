@@ -78,11 +78,12 @@ type EmbeddingConfig struct {
 }
 
 type RAGConfig struct {
-	MinSimilarity      float32
-	CandidateLimit     int
-	ResultLimit        int
-	MaxQueries         int
-	MaxContextMemories int
+	MinSimilarity        float32
+	CandidateLimit       int
+	RecentCandidateLimit int
+	ResultLimit          int
+	MaxQueries           int
+	MaxContextMemories   int
 }
 
 func LoadConfig(configPath string) (*Config, error) {
@@ -114,6 +115,7 @@ func LoadConfig(configPath string) (*Config, error) {
 		"app.shutdown_timeout":                  "15s",
 		"rag.min_similarity":                    "0.55",
 		"rag.candidate_limit":                   100,
+		"rag.recent_candidate_limit":            50,
 		"rag.result_limit":                      4,
 		"rag.max_queries":                       4,
 		"rag.max_context_memories":              8,
@@ -135,6 +137,7 @@ func LoadConfig(configPath string) (*Config, error) {
 		"app.shutdown_timeout":           "APP_SHUTDOWN_TIMEOUT",
 		"rag.min_similarity":             "RAG_MIN_SIMILARITY",
 		"rag.candidate_limit":            "RAG_CANDIDATE_LIMIT",
+		"rag.recent_candidate_limit":     "RAG_RECENT_CANDIDATE_LIMIT",
 		"rag.result_limit":               "RAG_RESULT_LIMIT",
 		"rag.max_queries":                "RAG_MAX_QUERIES",
 		"rag.max_context_memories":       "RAG_MAX_CONTEXT_MEMORIES",
@@ -166,6 +169,10 @@ func LoadConfig(configPath string) (*Config, error) {
 		"llm.chat.timeout":         "LLM_CHAT_TIMEOUT",
 		"llm.reviewer.model":       "LLM_REVIEWER_MODEL",
 		"llm.reviewer.temperature": "LLM_REVIEWER_TEMPERATURE",
+		"llm.derived.api_key":      "LLM_DERIVED_API_KEY",
+		"llm.derived.base_url":     "LLM_DERIVED_BASE_URL",
+		"llm.derived.model":        "LLM_DERIVED_MODEL",
+		"llm.derived.max_tokens":   "LLM_DERIVED_MAX_TOKENS",
 		"llm.embedding.api_key":    "LLM_EMBEDDING_API_KEY",
 		"llm.embedding.base_url":   "LLM_EMBEDDING_BASE_URL",
 		"llm.embedding.model":      "LLM_EMBEDDING_MODEL",
@@ -247,6 +254,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	ragLimits := make(map[string]int)
 	for _, key := range []string{
 		"rag.candidate_limit",
+		"rag.recent_candidate_limit",
 		"rag.result_limit",
 		"rag.max_queries",
 		"rag.max_context_memories",
@@ -277,6 +285,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	cfg.LLM.Embedding.Timeout = embeddingTimeout
 	cfg.RAG.MinSimilarity = ragMinSimilarity
 	cfg.RAG.CandidateLimit = ragLimits["rag.candidate_limit"]
+	cfg.RAG.RecentCandidateLimit = ragLimits["rag.recent_candidate_limit"]
 	cfg.RAG.ResultLimit = ragLimits["rag.result_limit"]
 	cfg.RAG.MaxQueries = ragLimits["rag.max_queries"]
 	cfg.RAG.MaxContextMemories = ragLimits["rag.max_context_memories"]
