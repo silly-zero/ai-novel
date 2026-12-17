@@ -121,6 +121,12 @@ func (_c *CharacterCreate) SetNillableCurrentStatus(v *string) *CharacterCreate 
 	return _c
 }
 
+// SetAliases sets the "aliases" field.
+func (_c *CharacterCreate) SetAliases(v []string) *CharacterCreate {
+	_c.mutation.SetAliases(v)
+	return _c
+}
+
 // SetStateVersioned sets the "state_versioned" field.
 func (_c *CharacterCreate) SetStateVersioned(v bool) *CharacterCreate {
 	_c.mutation.SetStateVersioned(v)
@@ -347,6 +353,10 @@ func (_c *CharacterCreate) createSpec() (*Character, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.CurrentStatus(); ok {
 		_spec.SetField(character.FieldCurrentStatus, field.TypeString, value)
 		_node.CurrentStatus = value
+	}
+	if value, ok := _c.mutation.Aliases(); ok {
+		_spec.SetField(character.FieldAliases, field.TypeJSON, value)
+		_node.Aliases = value
 	}
 	if value, ok := _c.mutation.StateVersioned(); ok {
 		_spec.SetField(character.FieldStateVersioned, field.TypeBool, value)
@@ -614,6 +624,24 @@ func (u *CharacterUpsert) ClearCurrentStatus() *CharacterUpsert {
 	return u
 }
 
+// SetAliases sets the "aliases" field.
+func (u *CharacterUpsert) SetAliases(v []string) *CharacterUpsert {
+	u.Set(character.FieldAliases, v)
+	return u
+}
+
+// UpdateAliases sets the "aliases" field to the value that was provided on create.
+func (u *CharacterUpsert) UpdateAliases() *CharacterUpsert {
+	u.SetExcluded(character.FieldAliases)
+	return u
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (u *CharacterUpsert) ClearAliases() *CharacterUpsert {
+	u.SetNull(character.FieldAliases)
+	return u
+}
+
 // SetStateVersioned sets the "state_versioned" field.
 func (u *CharacterUpsert) SetStateVersioned(v bool) *CharacterUpsert {
 	u.Set(character.FieldStateVersioned, v)
@@ -848,6 +876,27 @@ func (u *CharacterUpsertOne) UpdateCurrentStatus() *CharacterUpsertOne {
 func (u *CharacterUpsertOne) ClearCurrentStatus() *CharacterUpsertOne {
 	return u.Update(func(s *CharacterUpsert) {
 		s.ClearCurrentStatus()
+	})
+}
+
+// SetAliases sets the "aliases" field.
+func (u *CharacterUpsertOne) SetAliases(v []string) *CharacterUpsertOne {
+	return u.Update(func(s *CharacterUpsert) {
+		s.SetAliases(v)
+	})
+}
+
+// UpdateAliases sets the "aliases" field to the value that was provided on create.
+func (u *CharacterUpsertOne) UpdateAliases() *CharacterUpsertOne {
+	return u.Update(func(s *CharacterUpsert) {
+		s.UpdateAliases()
+	})
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (u *CharacterUpsertOne) ClearAliases() *CharacterUpsertOne {
+	return u.Update(func(s *CharacterUpsert) {
+		s.ClearAliases()
 	})
 }
 
@@ -1255,6 +1304,27 @@ func (u *CharacterUpsertBulk) UpdateCurrentStatus() *CharacterUpsertBulk {
 func (u *CharacterUpsertBulk) ClearCurrentStatus() *CharacterUpsertBulk {
 	return u.Update(func(s *CharacterUpsert) {
 		s.ClearCurrentStatus()
+	})
+}
+
+// SetAliases sets the "aliases" field.
+func (u *CharacterUpsertBulk) SetAliases(v []string) *CharacterUpsertBulk {
+	return u.Update(func(s *CharacterUpsert) {
+		s.SetAliases(v)
+	})
+}
+
+// UpdateAliases sets the "aliases" field to the value that was provided on create.
+func (u *CharacterUpsertBulk) UpdateAliases() *CharacterUpsertBulk {
+	return u.Update(func(s *CharacterUpsert) {
+		s.UpdateAliases()
+	})
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (u *CharacterUpsertBulk) ClearAliases() *CharacterUpsertBulk {
+	return u.Update(func(s *CharacterUpsert) {
+		s.ClearAliases()
 	})
 }
 

@@ -3,6 +3,7 @@
 package ent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -33,6 +34,8 @@ type Character struct {
 	Background string `json:"background,omitempty"`
 	// CurrentStatus holds the value of the "current_status" field.
 	CurrentStatus string `json:"current_status,omitempty"`
+	// Aliases holds the value of the "aliases" field.
+	Aliases []string `json:"aliases,omitempty"`
 	// StateVersioned holds the value of the "state_versioned" field.
 	StateVersioned bool `json:"state_versioned,omitempty"`
 	// CreatedAt holds the value of the "created_at" field.
@@ -101,6 +104,8 @@ func (*Character) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case character.FieldAliases:
+			values[i] = new([]byte)
 		case character.FieldStateVersioned:
 			values[i] = new(sql.NullBool)
 		case character.FieldID, character.FieldAge:
@@ -177,6 +182,14 @@ func (_m *Character) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field current_status", values[i])
 			} else if value.Valid {
 				_m.CurrentStatus = value.String
+			}
+		case character.FieldAliases:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field aliases", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.Aliases); err != nil {
+					return fmt.Errorf("unmarshal field aliases: %w", err)
+				}
 			}
 		case character.FieldStateVersioned:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -275,6 +288,9 @@ func (_m *Character) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("current_status=")
 	builder.WriteString(_m.CurrentStatus)
+	builder.WriteString(", ")
+	builder.WriteString("aliases=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Aliases))
 	builder.WriteString(", ")
 	builder.WriteString("state_versioned=")
 	builder.WriteString(fmt.Sprintf("%v", _m.StateVersioned))

@@ -562,8 +562,9 @@ func appendDeterministicEntities(
 					continue
 				}
 				if candidate.character != nil {
-					if _, exists := characterSeen[candidate.name]; !exists {
-						characterSeen[candidate.name] = struct{}{}
+					canonicalName := strings.TrimSpace(candidate.character.Name)
+					if _, exists := characterSeen[canonicalName]; !exists {
+						characterSeen[canonicalName] = struct{}{}
 						characters = append(characters, candidate.character)
 					}
 				} else if _, exists := settingSeen[candidate.name]; !exists {
@@ -585,11 +586,41 @@ func appendDeterministicEntities(
 
 func deterministicEntityCandidates(characterCatalog characterCatalog, worldCatalog worldCatalog) []retrievalEntityCandidate {
 	candidates := make([]retrievalEntityCandidate, 0, len(characterCatalog.byName)+len(worldCatalog.byName))
+	// 统计所有实体名（含别名）的出现次数，用于判断某个名字是否歧义。
+	nameCounts := make(map[string]int, len(characterCatalog.allNames)+len(worldCatalog.allNames))
+	for name := range characterCatalog.allNames {
+		nameCounts[name]++
+	}
+	for name := range worldCatalog.allNames {
+		nameCounts[name]++
+	}
+	for _, character := range characterCatalog.byName {
+		for _, alias := range character.Aliases {
+			alias = strings.TrimSpace(alias)
+			if alias != "" {
+				nameCounts[alias]++
+			}
+		}
+	}
+	ambiguousName := func(name string) bool {
+		if nameCounts[name] > 1 {
+			return true
+		}
+		_, inWorld := worldCatalog.allNames[name]
+		return inWorld
+	}
 	for name, character := range characterCatalog.byName {
-		if _, ambiguous := worldCatalog.allNames[name]; ambiguous || unsafeSingleRuneName(name) {
+		if ambiguousName(name) || unsafeSingleRuneName(name) {
 			continue
 		}
 		candidates = append(candidates, retrievalEntityCandidate{name: name, character: character})
+		for _, alias := range character.Aliases {
+			alias = strings.TrimSpace(alias)
+			if alias == "" || alias == name || ambiguousName(alias) || unsafeSingleRuneName(alias) {
+				continue
+			}
+			candidates = append(candidates, retrievalEntityCandidate{name: alias, character: character})
+		}
 	}
 	for name, setting := range worldCatalog.byName {
 		if _, ambiguous := characterCatalog.allNames[name]; ambiguous || unsafeSingleRuneName(name) {
@@ -653,10 +684,24 @@ func writeCharacterLedgerEntry(builder *strings.Builder, character *domain.Chara
 		character.Personality,
 		character.Background,
 	)
+	if aliases := characterAliasesText(character.Aliases); aliases != "" {
+		fmt.Fprintf(builder, "; 别称:%s", aliases)
+	}
 	if currentStatus := strings.TrimSpace(character.CurrentStatus); currentStatus != "" {
 		fmt.Fprintf(builder, "; 当前状态:%s", currentStatus)
 	}
 	builder.WriteString("\n")
+}
+
+// characterAliasesText 返回去空白后的别称，用顿号连接；空则返回空串。
+func characterAliasesText(aliases []string) string {
+	cleaned := make([]string, 0, len(aliases))
+	for _, alias := range aliases {
+		if alias = strings.TrimSpace(alias); alias != "" {
+			cleaned = append(cleaned, alias)
+		}
+	}
+	return strings.Join(cleaned, "、")
 }
 
 func writeWorldLedgerEntry(builder *strings.Builder, setting *domain.WorldSetting) {
@@ -826,15 +871,7 @@ func memoryResultLess(left, right memory.SearchResult) bool {
 }
 
 func (l *LibrarianAgent) makeRetrievalPlan(ctx context.Context, state *GenerationState) (*RetrievalPlan, error) {
-	systemPrompt := `你是一位资深小说资料员。你的任务是分析提供的【当前章正向资料】，制定一个检索计划，以便为主笔提供最准确的背景资料。
-请输出 JSON 格式：
-{
-  "character_names": ["角色A", "角色B"],
-  "world_settings": ["某武学境界", "某地理位置", "某势力名称"],
-  "search_queries": ["角色A和角色B之前的关系如何？", "关于某地点的历史设定是什么？"]
-}
-没有合适的向量查询时，search_queries 可以是空数组。
-务必确保输出是合法的 JSON。`
+	systemPrompt := promptText(librarianPlanPrompt)
 
 	fragments := currentChapterRetrievalFragments(state)
 	userPrompt := "【当前章正向资料】\n"

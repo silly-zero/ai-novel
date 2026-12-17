@@ -2415,6 +2415,8 @@ type CharacterMutation struct {
 	personality                               *string
 	background                                *string
 	current_status                            *string
+	aliases                                   *[]string
+	appendaliases                             []string
 	state_versioned                           *bool
 	created_at                                *time.Time
 	updated_at                                *time.Time
@@ -2921,6 +2923,71 @@ func (m *CharacterMutation) ResetCurrentStatus() {
 	delete(m.clearedFields, character.FieldCurrentStatus)
 }
 
+// SetAliases sets the "aliases" field.
+func (m *CharacterMutation) SetAliases(s []string) {
+	m.aliases = &s
+	m.appendaliases = nil
+}
+
+// Aliases returns the value of the "aliases" field in the mutation.
+func (m *CharacterMutation) Aliases() (r []string, exists bool) {
+	v := m.aliases
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAliases returns the old "aliases" field's value of the Character entity.
+// If the Character object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CharacterMutation) OldAliases(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAliases is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAliases requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAliases: %w", err)
+	}
+	return oldValue.Aliases, nil
+}
+
+// AppendAliases adds s to the "aliases" field.
+func (m *CharacterMutation) AppendAliases(s []string) {
+	m.appendaliases = append(m.appendaliases, s...)
+}
+
+// AppendedAliases returns the list of values that were appended to the "aliases" field in this mutation.
+func (m *CharacterMutation) AppendedAliases() ([]string, bool) {
+	if len(m.appendaliases) == 0 {
+		return nil, false
+	}
+	return m.appendaliases, true
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (m *CharacterMutation) ClearAliases() {
+	m.aliases = nil
+	m.appendaliases = nil
+	m.clearedFields[character.FieldAliases] = struct{}{}
+}
+
+// AliasesCleared returns if the "aliases" field was cleared in this mutation.
+func (m *CharacterMutation) AliasesCleared() bool {
+	_, ok := m.clearedFields[character.FieldAliases]
+	return ok
+}
+
+// ResetAliases resets all changes to the "aliases" field.
+func (m *CharacterMutation) ResetAliases() {
+	m.aliases = nil
+	m.appendaliases = nil
+	delete(m.clearedFields, character.FieldAliases)
+}
+
 // SetStateVersioned sets the "state_versioned" field.
 func (m *CharacterMutation) SetStateVersioned(b bool) {
 	m.state_versioned = &b
@@ -3279,7 +3346,7 @@ func (m *CharacterMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CharacterMutation) Fields() []string {
-	fields := make([]string, 0, 11)
+	fields := make([]string, 0, 12)
 	if m.novel_id != nil {
 		fields = append(fields, character.FieldNovelID)
 	}
@@ -3303,6 +3370,9 @@ func (m *CharacterMutation) Fields() []string {
 	}
 	if m.current_status != nil {
 		fields = append(fields, character.FieldCurrentStatus)
+	}
+	if m.aliases != nil {
+		fields = append(fields, character.FieldAliases)
 	}
 	if m.state_versioned != nil {
 		fields = append(fields, character.FieldStateVersioned)
@@ -3337,6 +3407,8 @@ func (m *CharacterMutation) Field(name string) (ent.Value, bool) {
 		return m.Background()
 	case character.FieldCurrentStatus:
 		return m.CurrentStatus()
+	case character.FieldAliases:
+		return m.Aliases()
 	case character.FieldStateVersioned:
 		return m.StateVersioned()
 	case character.FieldCreatedAt:
@@ -3368,6 +3440,8 @@ func (m *CharacterMutation) OldField(ctx context.Context, name string) (ent.Valu
 		return m.OldBackground(ctx)
 	case character.FieldCurrentStatus:
 		return m.OldCurrentStatus(ctx)
+	case character.FieldAliases:
+		return m.OldAliases(ctx)
 	case character.FieldStateVersioned:
 		return m.OldStateVersioned(ctx)
 	case character.FieldCreatedAt:
@@ -3438,6 +3512,13 @@ func (m *CharacterMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetCurrentStatus(v)
+		return nil
+	case character.FieldAliases:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAliases(v)
 		return nil
 	case character.FieldStateVersioned:
 		v, ok := value.(bool)
@@ -3523,6 +3604,9 @@ func (m *CharacterMutation) ClearedFields() []string {
 	if m.FieldCleared(character.FieldCurrentStatus) {
 		fields = append(fields, character.FieldCurrentStatus)
 	}
+	if m.FieldCleared(character.FieldAliases) {
+		fields = append(fields, character.FieldAliases)
+	}
 	return fields
 }
 
@@ -3555,6 +3639,9 @@ func (m *CharacterMutation) ClearField(name string) error {
 	case character.FieldCurrentStatus:
 		m.ClearCurrentStatus()
 		return nil
+	case character.FieldAliases:
+		m.ClearAliases()
+		return nil
 	}
 	return fmt.Errorf("unknown Character nullable field %s", name)
 }
@@ -3586,6 +3673,9 @@ func (m *CharacterMutation) ResetField(name string) error {
 		return nil
 	case character.FieldCurrentStatus:
 		m.ResetCurrentStatus()
+		return nil
+	case character.FieldAliases:
+		m.ResetAliases()
 		return nil
 	case character.FieldStateVersioned:
 		m.ResetStateVersioned()

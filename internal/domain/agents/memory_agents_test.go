@@ -469,18 +469,18 @@ func TestWorldAgentSegmentsLongDraftAndMergesUpdates(t *testing.T) {
 	first := `[{"category":"地理","name":"青云山","description":"终年云雾环绕的修炼宗门","current_state":"第一段结束时山门封闭","identity_evidence":"青云山","static_evidence":"终年云雾环绕的修炼宗门","state_evidence":"第一段山门封闭"},{"category":"宝物","name":"玄天镜","description":"可映照灵力轨迹的古镜","current_state":"第一段结束时由林云持有","identity_evidence":"玄天镜","static_evidence":"可映照灵力轨迹的古镜","state_evidence":"由林云持有"}]`
 	empty := "[]"
 	last := `[{"category":"地理","name":"青云山","description":"终年云雾环绕的修炼宗门","current_state":"第二段结束时山门重新开放","identity_evidence":"青云山","static_evidence":"终年云雾环绕的修炼宗门","state_evidence":"山门重新开放"}]`
-	responses := make([]string, 0, len(segments))
-	for i := range segments {
+	// 段间并发后响应不能按调用顺序分配，改为按段内容路由：含“第一段”的段给首段回复，
+	// 含“第二段”的段给末段回复，其余段返回空更新。
+	llm := &promptRoutingLLM{route: func(userPrompt string) (string, error) {
 		switch {
-		case i == 0:
-			responses = append(responses, first)
-		case i == len(segments)-1:
-			responses = append(responses, last)
+		case strings.Contains(userPrompt, "第一段山门封闭"):
+			return first, nil
+		case strings.Contains(userPrompt, "第二段山门重新开放"):
+			return last, nil
 		default:
-			responses = append(responses, empty)
+			return empty, nil
 		}
-	}
-	llm := &queuedStructuredLLM{responses: responses}
+	}}
 
 	updates, err := NewWorldAgent(llm, repo).extractUpdates(context.Background(), segments, nil, draft)
 	if err != nil {
@@ -512,14 +512,13 @@ func TestWorldAgentContinuesWhenOneSegmentFails(t *testing.T) {
 	}
 
 	repo := &worldRepositoryFake{}
-	// 第一段失败，其余段都返回宝物设定。
-	errs := make([]error, len(segments))
-	errs[0] = errors.New("segment timeout")
-	responses := make([]string, len(segments))
-	for i := 1; i < len(segments); i++ {
-		responses[i] = `[{"category":"宝物","name":"玄天镜","description":"可映照灵力轨迹的古镜","current_state":"本章结束时由林云持有","identity_evidence":"玄天镜","static_evidence":"可映照灵力轨迹的古镜","state_evidence":"由林云持有"}]`
-	}
-	llm := &queuedStructuredLLM{responses: responses, errors: errs}
+	// 第一段失败，其余段都返回宝物设定（按段内容路由，避免并发下依赖调用顺序）。
+	llm := &promptRoutingLLM{route: func(userPrompt string) (string, error) {
+		if strings.Contains(userPrompt, "第一段山门封闭") {
+			return "", errors.New("segment timeout")
+		}
+		return `[{"category":"宝物","name":"玄天镜","description":"可映照灵力轨迹的古镜","current_state":"本章结束时由林云持有","identity_evidence":"玄天镜","static_evidence":"可映照灵力轨迹的古镜","state_evidence":"由林云持有"}]`, nil
+	}}
 
 	updates, err := NewWorldAgent(llm, repo).extractUpdates(context.Background(), segments, nil, draft)
 	if err != nil {
@@ -571,5 +570,74 @@ func TestWorldEvidenceToleratesPunctuationDifference(t *testing.T) {
 	updates[0].StateEvidence = "完全不存在的内容"
 	if err := validateWorldSettingUpdatesForDraft(nil, draft, draft)(&updates); err == nil {
 		t.Fatal("fabricated evidence should be rejected")
+	}
+}
+
+func TestCharacterAgentParallelSegmentsMergeInOrder(t *testing.T) {
+	ledger := "  第一段：林云停在密室入口"
+	filler := strings.Repeat("正文铺垫", worldExtractSegmentRunes)
+	tail := "  第二段：林云走出密室"
+	draft := ledger + filler + tail
+
+	segments := splitExtractionSegments(draft, worldExtractSegmentRunes, worldExtractMaxSegments)
+	if len(segments) < 2 {
+		t.Fatalf("expected multiple segments, got %d", len(segments))
+	}
+
+	repo := &characterRepositoryFake{}
+	// 按段内容路由：首段给入口状态，末段给走出密室状态，中间段空。
+	llm := &promptRoutingLLM{route: func(userPrompt string) (string, error) {
+		switch {
+		case strings.Contains(userPrompt, "第一段：林云停在密室入口"):
+			return `{"characters":[{"name":"林云","current_status":"停在密室入口","identity_evidence":"林云","state_evidence":"林云停在密室入口"}],"relationships":[]}`, nil
+		case strings.Contains(userPrompt, "第二段：林云走出密室"):
+			return `{"characters":[{"name":"林云","current_status":"走出密室","identity_evidence":"林云","state_evidence":"林云走出密室"}],"relationships":[]}`, nil
+		default:
+			return `{"characters":[],"relationships":[]}`, nil
+		}
+	}}
+
+	state := &GenerationState{GenerationID: "g", NovelID: "7", ChapterID: "11", ChapterIndex: 4, Draft: draft}
+	if _, err := NewCharacterAgent(llm, repo).Run(context.Background(), state); err != nil {
+		t.Fatal(err)
+	}
+	if repo.savedCharacter == nil {
+		t.Fatal("character state was not saved")
+	}
+	if repo.savedCharacter.CurrentStatus != "走出密室" {
+		t.Fatalf("saved status = %q, want later segment state 走出密室", repo.savedCharacter.CurrentStatus)
+	}
+}
+
+func TestCharacterAgentExtractsAndNormalizesAliases(t *testing.T) {
+	repo := &characterRepositoryFake{}
+	llm := &queuedStructuredLLM{responses: []string{
+		`{"characters":[{"name":"林云","current_status":"停在密室入口","aliases":[" 林师兄 ","师父","林师兄",""],"identity_evidence":"林云","state_evidence":"林云停在密室入口"}],"relationships":[]}`,
+	}}
+	state := &GenerationState{GenerationID: "g", NovelID: "7", ChapterID: "11", ChapterIndex: 4, Draft: "林云停在密室入口。"}
+	if _, err := NewCharacterAgent(llm, repo).Run(context.Background(), state); err != nil {
+		t.Fatal(err)
+	}
+	if repo.savedCharacter == nil {
+		t.Fatal("character was not saved")
+	}
+	got := repo.savedCharacter.Aliases
+	if len(got) != 2 || got[0] != "林师兄" || got[1] != "师父" {
+		t.Fatalf("aliases = %#v, want [林师兄 师父]", got)
+	}
+}
+
+func TestValidateCharacterExtractionRejectsTooManyAliases(t *testing.T) {
+	aliases := make([]string, 0, maxCharacterAliases+1)
+	for i := 0; i <= maxCharacterAliases; i++ {
+		aliases = append(aliases, fmt.Sprintf("别称%d", i))
+	}
+	extracted := &CharacterExtraction{Characters: []CharacterUpdate{{
+		Name:          "林云",
+		CurrentStatus: "状态",
+		Aliases:       aliases,
+	}}}
+	if err := validateCharacterExtraction(extracted); err == nil {
+		t.Fatal("expected too-many-aliases validation error")
 	}
 }

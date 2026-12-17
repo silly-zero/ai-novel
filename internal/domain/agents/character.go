@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	domain "github.com/ai-novel/studio/internal/domain/novel"
@@ -15,7 +16,30 @@ import (
 const (
 	maxCharacterTextRunes  = 2000
 	maxCharacterStateRunes = 1000
+	maxCharacterAliases    = 8
+	maxCharacterAliasRunes = 30
 )
+
+// normalizeCharacterAliases 去空白、去重、去空项并保持顺序。
+func normalizeCharacterAliases(aliases []string) []string {
+	if len(aliases) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(aliases))
+	seen := make(map[string]struct{}, len(aliases))
+	for _, alias := range aliases {
+		alias = strings.TrimSpace(alias)
+		if alias == "" {
+			continue
+		}
+		if _, exists := seen[alias]; exists {
+			continue
+		}
+		seen[alias] = struct{}{}
+		result = append(result, alias)
+	}
+	return result
+}
 
 func isCharacterStructuredFailure(err error) bool {
 	var structuredErr *structuredResponseError
@@ -83,6 +107,15 @@ func validateCharacterExtraction(extracted *CharacterExtraction) error {
 		if character.Name == "" {
 			return fmt.Errorf("characters[%d].name must not be blank", index)
 		}
+		character.Aliases = normalizeCharacterAliases(character.Aliases)
+		if len(character.Aliases) > maxCharacterAliases {
+			return fmt.Errorf("characters[%d].aliases must contain at most %d items", index, maxCharacterAliases)
+		}
+		for aliasIndex, alias := range character.Aliases {
+			if len([]rune(alias)) > maxCharacterAliasRunes {
+				return fmt.Errorf("characters[%d].aliases[%d] exceeds %d characters", index, aliasIndex, maxCharacterAliasRunes)
+			}
+		}
 		if character.CurrentStatus == "" {
 			return fmt.Errorf("characters[%d].current_status must not be blank", index)
 		}
@@ -145,16 +178,17 @@ func (a *CharacterAgent) Role() AgentRole {
 
 // CharacterUpdate 结构化输出
 type CharacterUpdate struct {
-	Name             string `json:"name"`
-	Gender           string `json:"gender"`
-	Age              int    `json:"age"`
-	Appearance       string `json:"appearance"`
-	Personality      string `json:"personality"`
-	Background       string `json:"background"`
-	CurrentStatus    string `json:"current_status"`
-	IdentityEvidence string `json:"identity_evidence"`
-	StaticEvidence   string `json:"static_evidence"`
-	StateEvidence    string `json:"state_evidence"`
+	Name             string   `json:"name"`
+	Gender           string   `json:"gender"`
+	Age              int      `json:"age"`
+	Appearance       string   `json:"appearance"`
+	Personality      string   `json:"personality"`
+	Background       string   `json:"background"`
+	CurrentStatus    string   `json:"current_status"`
+	Aliases          []string `json:"aliases"`
+	IdentityEvidence string   `json:"identity_evidence"`
+	StaticEvidence   string   `json:"static_evidence"`
+	StateEvidence    string   `json:"state_evidence"`
 }
 
 type RelationshipUpdate struct {
@@ -295,46 +329,7 @@ func (a *CharacterAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 		)
 	}
 
-	systemPrompt := `你是一位专业的小说人物状态分析师。你的任务是从【本章正文】提取角色账本更新。
-要求：
-1. 只输出正文中有明确依据的重要角色和关系。
-2. 静态档案（性别、年龄、外貌、性格、背景）是长期事实；已有角色的静态字段不要改写，若正文没有新信息可留空。
-3. current_status 是本章结束时的动态快照，必须具体描述角色的位置、处境、目标、立场或持有物；已有角色也必须根据正文更新它。
-4. 新角色可以填写静态档案，但必须填写 current_status。
-5. 未提到的关系不要输出，不代表删除；只有正文明确建立、更新或解除关系时才输出。
-6. operation 为 upsert 或 remove。旧格式未提供 operation 时按 upsert 处理；关系改变时先 remove 旧类型，再 upsert 新类型。
-7. 所有 evidence 必须逐字复制自【本章正文】中的一段连续原文，长度不超过1000字；不得改写、概括或引用现有账本。
-8. 每个角色必须提供 identity_evidence 和 state_evidence；仅当新增或补齐静态字段时提供 static_evidence，否则留空。
-9. 每个关系 upsert/remove 都必须提供 evidence；正文没有明确证据时不要输出该更新。
-10. 不要用空字符串清除已有信息。
-11. 只输出合法 JSON，不要输出 Markdown 或解释。
-格式：
-{
-  "characters": [
-    {
-      "name": "角色名",
-      "gender": "新角色的性别，否则留空",
-      "age": 20,
-      "appearance": "新信息，否则留空",
-      "personality": "新信息，否则留空",
-      "background": "新信息，否则留空",
-      "current_status": "本章结束时的具体动态状态",
-      "identity_evidence": "正文中的角色原文",
-      "static_evidence": "支持静态字段的正文原文，没有静态更新则留空",
-      "state_evidence": "支持当前状态的正文原文"
-    }
-  ],
-  "relationships": [
-    {
-      "source": "角色A",
-      "target": "角色B",
-      "relation_type": "师徒/敌人/盟友/亲属/恋人/交易等",
-      "description": "一句话说明正文依据",
-      "operation": "upsert 或 remove",
-      "evidence": "支持关系变化的正文原文"
-    }
-  ]
-}`
+	systemPrompt := promptText(characterExtractPrompt)
 
 	// 按段抽取并合并：避免整章长输入下非推理模型遗漏或改写证据，单段失败不拖垮整章。
 	segments := splitExtractionSegments(state.Draft, worldExtractSegmentRunes, worldExtractMaxSegments)
@@ -346,30 +341,44 @@ func (a *CharacterAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 	var firstErr error
 	extractedAny := false
 	diagnostic := worldDiagnosticHook
+	// 段间并发：各段抽取互不依赖，结果按段序回收后再合并，保证后段状态覆盖前段的语义不变。
+	extractedBySegment := make([]CharacterExtraction, len(segments))
+	errsBySegment := make([]error, len(segments))
+	var wg sync.WaitGroup
 	for index, segment := range segments {
-		userPrompt := fmt.Sprintf("%s\n\n【本章正文片段】\n%s\n\n请分析并输出该片段的角色账本更新结果：", charContext.String(), segment)
-		started := time.Now()
-		extracted, extractErr := generateStructuredObjectResponse(
-			ctx,
-			a.llm,
-			"character",
-			systemPrompt,
-			userPrompt,
-			decodeCharacterExtraction,
-			func(extracted *CharacterExtraction) error {
-				return validateCharacterExtractionForDraft(extracted, existingChars, state.Draft, segment)
-			},
-		)
-		if diagnostic != nil {
-			diagnostic(fmt.Sprintf("character segment %d/%d runes=%d elapsed=%s err=%v", index+1, len(segments), len([]rune(segment)), time.Since(started), extractErr))
-		}
-		if extractErr != nil {
+		index, segment := index, segment
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			userPrompt := fmt.Sprintf("%s\n\n【本章正文片段】\n%s\n\n请分析并输出该片段的角色账本更新结果：", charContext.String(), segment)
+			started := time.Now()
+			extracted, extractErr := generateStructuredObjectResponse(
+				ctx,
+				a.llm,
+				"character",
+				systemPrompt,
+				userPrompt,
+				decodeCharacterExtraction,
+				func(extracted *CharacterExtraction) error {
+					return validateCharacterExtractionForDraft(extracted, existingChars, state.Draft, segment)
+				},
+			)
+			if diagnostic != nil {
+				diagnostic(fmt.Sprintf("character segment %d/%d runes=%d elapsed=%s err=%v", index+1, len(segments), len([]rune(segment)), time.Since(started), extractErr))
+			}
+			extractedBySegment[index] = extracted
+			errsBySegment[index] = extractErr
+		}()
+	}
+	wg.Wait()
+	for index := range segments {
+		if errsBySegment[index] != nil {
 			if firstErr == nil {
-				firstErr = extractErr
+				firstErr = errsBySegment[index]
 			}
 			continue
 		}
-		merged = mergeCharacterExtraction(merged, extracted)
+		merged = mergeCharacterExtraction(merged, extractedBySegment[index])
 		extractedAny = true
 	}
 	if !extractedAny {
@@ -415,6 +424,7 @@ func (a *CharacterAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 			Personality:   update.Personality,
 			Background:    update.Background,
 			CurrentStatus: update.CurrentStatus,
+			Aliases:       update.Aliases,
 		})
 	}
 	canonicalCharacters, err := a.repo.ReplaceChapterCharacters(ctx, ref, characterSnapshots)
@@ -471,6 +481,10 @@ func mergeCharacterExtraction(merged, next CharacterExtraction) CharacterExtract
 			if c.CurrentStatus != "" {
 				existing.CurrentStatus = c.CurrentStatus
 				existing.StateEvidence = c.StateEvidence
+			}
+			if len(c.Aliases) > 0 {
+				combined := append(append([]string(nil), existing.Aliases...), c.Aliases...)
+				existing.Aliases = normalizeCharacterAliases(combined)
 			}
 			if existing.Gender == "" {
 				existing.Gender = c.Gender

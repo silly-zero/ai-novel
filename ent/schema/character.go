@@ -25,6 +25,7 @@ func (Character) Fields() []ent.Field {
 		field.Text("personality").Optional(),
 		field.Text("background").Optional(),
 		field.Text("current_status").Optional(),
+		field.JSON("aliases", []string{}).Optional(),
 		field.Bool("state_versioned").Default(false),
 		field.Time("created_at").Default(time.Now),
 		field.Time("updated_at").Default(time.Now).UpdateDefault(time.Now),

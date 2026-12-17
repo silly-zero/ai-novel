@@ -10,6 +10,7 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 	"github.com/ai-novel/studio/ent/character"
 	"github.com/ai-novel/studio/ent/characterstateversion"
@@ -183,6 +184,24 @@ func (_u *CharacterUpdate) SetNillableCurrentStatus(v *string) *CharacterUpdate 
 // ClearCurrentStatus clears the value of the "current_status" field.
 func (_u *CharacterUpdate) ClearCurrentStatus() *CharacterUpdate {
 	_u.mutation.ClearCurrentStatus()
+	return _u
+}
+
+// SetAliases sets the "aliases" field.
+func (_u *CharacterUpdate) SetAliases(v []string) *CharacterUpdate {
+	_u.mutation.SetAliases(v)
+	return _u
+}
+
+// AppendAliases appends value to the "aliases" field.
+func (_u *CharacterUpdate) AppendAliases(v []string) *CharacterUpdate {
+	_u.mutation.AppendAliases(v)
+	return _u
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (_u *CharacterUpdate) ClearAliases() *CharacterUpdate {
+	_u.mutation.ClearAliases()
 	return _u
 }
 
@@ -458,6 +477,17 @@ func (_u *CharacterUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.CurrentStatusCleared() {
 		_spec.ClearField(character.FieldCurrentStatus, field.TypeString)
+	}
+	if value, ok := _u.mutation.Aliases(); ok {
+		_spec.SetField(character.FieldAliases, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedAliases(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, character.FieldAliases, value)
+		})
+	}
+	if _u.mutation.AliasesCleared() {
+		_spec.ClearField(character.FieldAliases, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.StateVersioned(); ok {
 		_spec.SetField(character.FieldStateVersioned, field.TypeBool, value)
@@ -823,6 +853,24 @@ func (_u *CharacterUpdateOne) ClearCurrentStatus() *CharacterUpdateOne {
 	return _u
 }
 
+// SetAliases sets the "aliases" field.
+func (_u *CharacterUpdateOne) SetAliases(v []string) *CharacterUpdateOne {
+	_u.mutation.SetAliases(v)
+	return _u
+}
+
+// AppendAliases appends value to the "aliases" field.
+func (_u *CharacterUpdateOne) AppendAliases(v []string) *CharacterUpdateOne {
+	_u.mutation.AppendAliases(v)
+	return _u
+}
+
+// ClearAliases clears the value of the "aliases" field.
+func (_u *CharacterUpdateOne) ClearAliases() *CharacterUpdateOne {
+	_u.mutation.ClearAliases()
+	return _u
+}
+
 // SetStateVersioned sets the "state_versioned" field.
 func (_u *CharacterUpdateOne) SetStateVersioned(v bool) *CharacterUpdateOne {
 	_u.mutation.SetStateVersioned(v)
@@ -1125,6 +1173,17 @@ func (_u *CharacterUpdateOne) sqlSave(ctx context.Context) (_node *Character, er
 	}
 	if _u.mutation.CurrentStatusCleared() {
 		_spec.ClearField(character.FieldCurrentStatus, field.TypeString)
+	}
+	if value, ok := _u.mutation.Aliases(); ok {
+		_spec.SetField(character.FieldAliases, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedAliases(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, character.FieldAliases, value)
+		})
+	}
+	if _u.mutation.AliasesCleared() {
+		_spec.ClearField(character.FieldAliases, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.StateVersioned(); ok {
 		_spec.SetField(character.FieldStateVersioned, field.TypeBool, value)

@@ -243,6 +243,7 @@ func (r *CharacterRepository) ReplaceChapterCharacters(
 				SetAppearance(strings.TrimSpace(input.Appearance)).
 				SetPersonality(strings.TrimSpace(input.Personality)).
 				SetBackground(strings.TrimSpace(input.Background)).
+				SetAliases(normalizeAliases(input.Aliases)).
 				SetCurrentStatus("").
 				SetStateVersioned(true).
 				Save(ctx)
@@ -278,6 +279,10 @@ func (r *CharacterRepository) ReplaceChapterCharacters(
 				if strings.TrimSpace(row.Background) == "" {
 					update.SetBackground(strings.TrimSpace(input.Background))
 				}
+			}
+			// 别称跨章累积：与已有别名合并，避免后章未重复提及就丢失。
+			if merged := mergeAliases(row.Aliases, input.Aliases); len(merged) > 0 {
+				update.SetAliases(merged)
 			}
 			row, queryErr = update.Save(ctx)
 		}
@@ -749,9 +754,36 @@ func (r *CharacterRepository) toDomain(row *ent.Character) *domain.Character {
 		Personality:   row.Personality,
 		Background:    row.Background,
 		CurrentStatus: row.CurrentStatus,
+		Aliases:       append([]string(nil), row.Aliases...),
 		CreatedAt:     row.CreatedAt,
 		UpdatedAt:     row.UpdatedAt,
 	}
+}
+
+// normalizeAliases 去掉空白、去重并保持首次出现顺序；空别名被忽略。
+func normalizeAliases(aliases []string) []string {
+	result := make([]string, 0, len(aliases))
+	seen := make(map[string]struct{}, len(aliases))
+	for _, alias := range aliases {
+		alias = strings.TrimSpace(alias)
+		if alias == "" {
+			continue
+		}
+		if _, exists := seen[alias]; exists {
+			continue
+		}
+		seen[alias] = struct{}{}
+		result = append(result, alias)
+	}
+	return result
+}
+
+// mergeAliases 合并已有别名与新别名，保留既有顺序并追加新出现的别名。
+func mergeAliases(existing, incoming []string) []string {
+	combined := make([]string, 0, len(existing)+len(incoming))
+	combined = append(combined, existing...)
+	combined = append(combined, incoming...)
+	return normalizeAliases(combined)
 }
 
 func (r *CharacterRepository) resolveCharacterID(ctx context.Context, novelID string, c *domain.Character) (int, error) {

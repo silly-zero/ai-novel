@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -200,28 +201,8 @@ type WorldSettingUpdate struct {
 	StateEvidence    string `json:"state_evidence"`
 }
 
-// worldSystemPrompt 刻意保持简洁：不强调“必须空数组 / 没证据直接省略”，
+// promptText(worldExtractPrompt) 刻意保持简洁：不强调“必须空数组 / 没证据直接省略”，
 // 这类强自我否定指令会让非推理模型过度保守、直接返回 []。硬约束（字段、逐字证据、JSON 形状）保留。
-const worldSystemPrompt = `你是小说世界状态分析师。请从给定的【本段正文】片段中，提取明确出现的世界观信息（地理、武学、势力、宝物、规则）。
-要求：
-1. 只记录片段中确实出现、且能从片段找到原文依据的设定及其当前状态。
-2. 每段通常能提取 1-5 条世界观信息（新的设定、或已有设定的状态变化）；仅在片段确实完全没有可提取的世界观内容时才返回空数组 []。
-3. evidence 字段必须逐字复制片段中的连续原文，不得改写或概括。
-4. description 是设定的静态基线（是什么）；已有设定不要改写 description，若无新静态信息可留空。
-5. current_state 是片段结束时的动态状态（在哪、归谁、开放/封闭、损毁/生效）。
-6. 新设定必须填写 description 和 current_state；state_evidence 必填。
-7. 只输出合法 JSON 数组，不要输出 Markdown 代码围栏或解释：
-[
-  {
-    "category": "分类(地理/武学/势力/宝物/规则)",
-    "name": "设定名称",
-    "description": "静态说明，已有设定无新增则留空",
-    "current_state": "片段结束时的动态状态",
-    "identity_evidence": "片段中该设定名称的原文",
-    "static_evidence": "支持category/description的原文，无则留空",
-    "state_evidence": "支持当前状态的原文"
-  }
-]`
 
 func (a *WorldAgent) Run(ctx context.Context, state *GenerationState) (*GenerationState, error) {
 	ref := domain.ChapterStateRef{
@@ -283,27 +264,44 @@ func (a *WorldAgent) extractUpdates(
 	}
 	settingContext := builder.String()
 
-	results := make([][]WorldSettingUpdate, 0, len(segments))
-	var firstErr error
 	// 逐字证据校验是防幻觉保障：模型必须从正文原文复制 evidence。保留该校验。
 	validator := validateWorldSettingUpdatesForDraft(existingSettings, draft)
 	diagnostic := worldDiagnosticHook
+
+	// 段间并发：各段抽取互不依赖，并发后整章派生延迟从“段数×单段耗时”降到约单段耗时。
+	// 结果按段序回收，保证后段状态覆盖前段的合并语义与串行一致。
+	resultsBySegment := make([][]WorldSettingUpdate, len(segments))
+	errsBySegment := make([]error, len(segments))
+	var wg sync.WaitGroup
 	for index, segment := range segments {
-		started := time.Now()
-		if diagnostic != nil {
-			diagnostic(fmt.Sprintf("world segment %d/%d start runes=%d", index+1, len(segments), len([]rune(segment))))
-		}
-		updates, err := a.extractSegmentUpdates(ctx, settingContext, segment, validator)
-		if diagnostic != nil {
-			diagnostic(fmt.Sprintf("world segment %d/%d runes=%d elapsed=%s err=%v n=%d", index+1, len(segments), len([]rune(segment)), time.Since(started), err, len(updates)))
-		}
-		if err != nil {
+		index, segment := index, segment
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			started := time.Now()
+			if diagnostic != nil {
+				diagnostic(fmt.Sprintf("world segment %d/%d start runes=%d", index+1, len(segments), len([]rune(segment))))
+			}
+			updates, err := a.extractSegmentUpdates(ctx, settingContext, segment, validator)
+			if diagnostic != nil {
+				diagnostic(fmt.Sprintf("world segment %d/%d runes=%d elapsed=%s err=%v n=%d", index+1, len(segments), len([]rune(segment)), time.Since(started), err, len(updates)))
+			}
+			resultsBySegment[index] = updates
+			errsBySegment[index] = err
+		}()
+	}
+	wg.Wait()
+
+	results := make([][]WorldSettingUpdate, 0, len(segments))
+	var firstErr error
+	for index := range segments {
+		if errsBySegment[index] != nil {
 			if firstErr == nil {
-				firstErr = err
+				firstErr = errsBySegment[index]
 			}
 			continue
 		}
-		results = append(results, updates)
+		results = append(results, resultsBySegment[index])
 	}
 	if len(results) == 0 {
 		// 所有分段都失败：返回首个错误，由上层决定（结构化错误视为无更新）。
@@ -332,7 +330,7 @@ func (a *WorldAgent) extractSegmentUpdates(
 				return generator.GenerateJSONText(gctx, systemPrompt, prompt)
 			},
 			"world",
-			worldSystemPrompt,
+			promptText(worldExtractPrompt),
 			userPrompt,
 			decodeWorldUpdates,
 			validator,
@@ -342,7 +340,7 @@ func (a *WorldAgent) extractSegmentUpdates(
 		ctx,
 		a.llm,
 		"world",
-		worldSystemPrompt,
+		promptText(worldExtractPrompt),
 		userPrompt,
 		decodeWorldUpdates,
 		validator,

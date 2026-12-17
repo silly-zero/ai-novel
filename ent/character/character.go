@@ -30,6 +30,8 @@ const (
 	FieldBackground = "background"
 	// FieldCurrentStatus holds the string denoting the current_status field in the database.
 	FieldCurrentStatus = "current_status"
+	// FieldAliases holds the string denoting the aliases field in the database.
+	FieldAliases = "aliases"
 	// FieldStateVersioned holds the string denoting the state_versioned field in the database.
 	FieldStateVersioned = "state_versioned"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
@@ -87,6 +89,7 @@ var Columns = []string{
 	FieldPersonality,
 	FieldBackground,
 	FieldCurrentStatus,
+	FieldAliases,
 	FieldStateVersioned,
 	FieldCreatedAt,
 	FieldUpdatedAt,

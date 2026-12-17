@@ -1305,3 +1305,44 @@ func TestLibrarianKeepsLegacyMemoriesWithoutTypeLabel(t *testing.T) {
 		t.Fatalf("Context = %q", result.Context)
 	}
 }
+
+func TestAppendDeterministicEntitiesMatchesCharacterAliases(t *testing.T) {
+	lin := &domain.Character{Name: "林云", Aliases: []string{"林师兄", "师父"}}
+	su := &domain.Character{Name: "苏青"}
+	catalog := characterCatalog{
+		byName:   map[string]*domain.Character{"林云": lin, "苏青": su},
+		allNames: map[string]struct{}{"林云": {}, "苏青": {}},
+	}
+	world := worldCatalog{
+		byName:   map[string]*domain.WorldSetting{},
+		allNames: map[string]struct{}{},
+	}
+
+	characters, _ := appendDeterministicEntities(nil, nil, []string{"师父说过，前方有危险。"}, catalog, world)
+	if !reflect.DeepEqual(characters, []*domain.Character{lin}) {
+		t.Fatalf("alias did not resolve to character: %#v", characters)
+	}
+
+	// 通过别名命中后，再出现本名不应重复加入。
+	characters, _ = appendDeterministicEntities(characters, nil, []string{"林云点了点头。"}, catalog, world)
+	if len(characters) != 1 {
+		t.Fatalf("canonical name after alias duplicated character: %#v", characters)
+	}
+}
+
+func TestDeterministicEntityCandidatesSkipsAmbiguousAlias(t *testing.T) {
+	lin := &domain.Character{Name: "林云", Aliases: []string{"苏青"}}
+	su := &domain.Character{Name: "苏青"}
+	candidates := deterministicEntityCandidates(
+		characterCatalog{
+			byName:   map[string]*domain.Character{"林云": lin, "苏青": su},
+			allNames: map[string]struct{}{"林云": {}, "苏青": {}},
+		},
+		worldCatalog{byName: map[string]*domain.WorldSetting{}, allNames: map[string]struct{}{}},
+	)
+	for _, candidate := range candidates {
+		if candidate.name == "苏青" {
+			t.Fatalf("ambiguous alias colliding with another character name was not skipped: %#v", candidate)
+		}
+	}
+}

@@ -102,6 +102,7 @@ var (
 		{Name: "personality", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "background", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "current_status", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "aliases", Type: field.TypeJSON, Nullable: true},
 		{Name: "state_versioned", Type: field.TypeBool, Default: false},
 		{Name: "created_at", Type: field.TypeTime},
 		{Name: "updated_at", Type: field.TypeTime},

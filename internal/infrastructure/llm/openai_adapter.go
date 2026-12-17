@@ -44,6 +44,11 @@ type ChatConfig struct {
 	Timeout         time.Duration
 	// PreferDirectHTTP 为 true 时，非流式 Generate/GenerateJSONObject 走原生 http.Client，
 	// 规避 eino/go-openai 在部分网关大响应 chunked 读取上的偶发挂起（派生抽取使用）。
+	//
+	// 注意：Eino 路径（generate）与原生路径（directChat）必须保持语义一致——
+	// 模型名、max_tokens、temperature、reasoning_effort、response_format、重试策略、
+	// 错误类型（ProviderError/ModelResponseError）与 token 用量上报都要在两边同时实现。
+	// 新增请求参数时两处都要改，否则派生模型会静默丢失该参数。
 	PreferDirectHTTP bool
 }
 
@@ -208,6 +213,9 @@ func (a *OpenAIAdapter) directChat(
 	}
 	if a.cfg.Temperature != nil {
 		payload["temperature"] = *a.cfg.Temperature
+	}
+	if effort := strings.ToLower(strings.TrimSpace(a.cfg.ReasoningEffort)); effort != "" {
+		payload["reasoning_effort"] = effort
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

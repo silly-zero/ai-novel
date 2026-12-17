@@ -88,15 +88,15 @@ func init() {
 	characterFields := schema.Character{}.Fields()
 	_ = characterFields
 	// characterDescStateVersioned is the schema descriptor for state_versioned field.
-	characterDescStateVersioned := characterFields[8].Descriptor()
+	characterDescStateVersioned := characterFields[9].Descriptor()
 	// character.DefaultStateVersioned holds the default value on creation for the state_versioned field.
 	character.DefaultStateVersioned = characterDescStateVersioned.Default.(bool)
 	// characterDescCreatedAt is the schema descriptor for created_at field.
-	characterDescCreatedAt := characterFields[9].Descriptor()
+	characterDescCreatedAt := characterFields[10].Descriptor()
 	// character.DefaultCreatedAt holds the default value on creation for the created_at field.
 	character.DefaultCreatedAt = characterDescCreatedAt.Default.(func() time.Time)
 	// characterDescUpdatedAt is the schema descriptor for updated_at field.
-	characterDescUpdatedAt := characterFields[10].Descriptor()
+	characterDescUpdatedAt := characterFields[11].Descriptor()
 	// character.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	character.DefaultUpdatedAt = characterDescUpdatedAt.Default.(func() time.Time)
 	// character.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.

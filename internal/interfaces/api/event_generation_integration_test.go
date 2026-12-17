@@ -81,6 +81,14 @@ func newFlushRecorder() *httptest.ResponseRecorder {
 	return httptest.NewRecorder()
 }
 
+// segmentContent 为连续批次各段生成互不相同的正文：回退检测会比较上一段结尾与当前段开头，
+// 若各段内容完全相同会被判定为“重写上一段”。用不同汉字区分每段，同时保持足够长度。
+func segmentContent(segmentIndex int) string {
+	runes := []rune("甲乙丙丁戊己庚辛壬癸")
+	r := runes[(segmentIndex-1+len(runes))%len(runes)]
+	return strings.Repeat(string(r), 2500)
+}
+
 func chapterCountInDB(t *testing.T, ctx context.Context, client *ent.Client, novelID int) int {
 	t.Helper()
 	count, err := client.Chapter.Query().Where(chapter.HasNovelWith(novel.ID(novelID))).Count(ctx)
@@ -96,7 +104,7 @@ func TestHandleGenerateEventPersistsWholeBatch(t *testing.T) {
 
 	engine := &generationTestEngine{
 		segment: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
-			state.Draft = validGeneratedContent()
+			state.Draft = segmentContent(state.EventSegmentIndex)
 			return state, nil
 		},
 	}
@@ -201,7 +209,7 @@ func TestHandleGenerateEventFallsBackWhenBatchContextPreparationFails(t *testing
 		},
 		segment: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
 			preparedContext = state.Context
-			state.Draft = validGeneratedContent()
+			state.Draft = segmentContent(state.EventSegmentIndex)
 			return state, nil
 		},
 	}

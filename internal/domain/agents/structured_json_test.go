@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	llminfra "github.com/ai-novel/studio/internal/infrastructure/llm"
 )
 
 type queuedStructuredLLM struct {
+	mu        sync.Mutex
 	responses []string
 	errors    []error
 	calls     int
@@ -28,20 +30,32 @@ func (f *queuedStructuredLLM) Generate(
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	f.mu.Lock()
 	index := f.calls
 	f.calls++
 	f.systems = append(f.systems, systemPrompt)
 	f.users = append(f.users, userPrompt)
-	if f.afterCall != nil {
-		f.afterCall(f.calls)
+	afterCall := f.afterCall
+	callCount := f.calls
+	var responseErr error
+	if index < len(f.errors) {
+		responseErr = f.errors[index]
 	}
-	if index < len(f.errors) && f.errors[index] != nil {
-		return "", f.errors[index]
+	response := ""
+	if index < len(f.responses) {
+		response = f.responses[index]
+	}
+	f.mu.Unlock()
+	if afterCall != nil {
+		afterCall(callCount)
+	}
+	if responseErr != nil {
+		return "", responseErr
 	}
 	if index >= len(f.responses) {
-		return "", fmt.Errorf("unexpected Generate call %d", f.calls)
+		return "", fmt.Errorf("unexpected Generate call %d", callCount)
 	}
-	return f.responses[index], nil
+	return response, nil
 }
 
 func (*queuedStructuredLLM) StreamGenerate(
@@ -2544,4 +2558,24 @@ func TestWorldAgentAcceptsEmptyArray(t *testing.T) {
 	if repo.saveCalls != 1 {
 		t.Fatalf("replace calls = %d, want 1 to clear prior chapter states", repo.saveCalls)
 	}
+}
+
+// promptRoutingLLM 按 userPrompt 内容路由响应，用于并发分段抽取的测试（不依赖调用顺序）。
+type promptRoutingLLM struct {
+	route func(userPrompt string) (string, error)
+}
+
+func (f *promptRoutingLLM) Generate(
+	ctx context.Context,
+	_ string,
+	userPrompt string,
+) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return f.route(userPrompt)
+}
+
+func (*promptRoutingLLM) StreamGenerate(context.Context, string, string, func(string) error) error {
+	return nil
 }

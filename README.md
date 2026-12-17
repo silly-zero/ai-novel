@@ -169,6 +169,19 @@ ai-novel/
    ```
    该接口返回 JSON 合成上下文，由前端创作工作台内嵌展示；项目没有独立预览页面，也不是文件下载接口。
 
+## 🧪 测试
+
+```bash
+# 单元测试（默认）：不依赖数据库，全部可离线运行
+go test ./...
+
+# 集成测试：需要可写的 PostgreSQL；未设置该变量时集成测试会被跳过
+AI_NOVEL_TEST_POSTGRES_DSN="postgres://postgres:postgres@localhost:5432/ai_novel_test?sslmode=disable" \
+  go test ./internal/... -count=1
+```
+
+集成测试（文件名形如 `*_integration_test.go`）覆盖拆章派生、派生任务租约/对账、状态版本账本、向量检索边界、章节 stale 等依赖真实数据库的路径。它们会在同一测试库内创建并清理自己的数据，但仍建议指向独立的测试库，不要指向日常使用的 `ai_novel` 库。
+
 ## 📋 任务路线图 (Roadmap)
 
 - [x] 基于 DDD 的标准目录结构搭建

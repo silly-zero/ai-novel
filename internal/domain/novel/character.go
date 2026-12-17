@@ -16,8 +16,10 @@ type Character struct {
 	Personality   string
 	Background    string
 	CurrentStatus string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Aliases 是角色的别称/称谓（如“师父”“林师兄”），用于检索时把称谓映射回角色卡。
+	Aliases   []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Relationship 角色关系领域模型

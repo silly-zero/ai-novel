@@ -802,3 +802,37 @@ func TestNewOpenAIAdapterStreamModelHasNoTotalTimeout(t *testing.T) {
 		t.Fatal("streamModel should be a dedicated instance without total timeout")
 	}
 }
+
+func TestOpenAIAdapterDirectChatForwardsReasoningEffort(t *testing.T) {
+	requests := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		requests <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer server.Close()
+
+	adapter, err := NewOpenAIAdapter(context.Background(), ChatConfig{
+		APIKey:           "chat-test-key",
+		BaseURL:          server.URL,
+		Model:            "chat-test-model",
+		MaxTokens:        100,
+		ReasoningEffort:  "high",
+		Timeout:          time.Second,
+		PreferDirectHTTP: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.Generate(context.Background(), "system", "user"); err != nil {
+		t.Fatal(err)
+	}
+	body := <-requests
+	if body["reasoning_effort"] != "high" {
+		t.Fatalf("request body = %#v, want reasoning_effort=high", body)
+	}
+}

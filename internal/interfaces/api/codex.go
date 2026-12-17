@@ -44,15 +44,16 @@ const (
 var errCodexDuplicateName = errors.New("codex duplicate name")
 
 type codexCharacterView struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Gender        string `json:"gender"`
-	Age           int    `json:"age"`
-	Appearance    string `json:"appearance"`
-	Personality   string `json:"personality"`
-	Background    string `json:"background"`
-	CurrentStatus string `json:"current_status"`
-	UpdatedAt     string `json:"updated_at"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Gender        string   `json:"gender"`
+	Age           int      `json:"age"`
+	Appearance    string   `json:"appearance"`
+	Personality   string   `json:"personality"`
+	Background    string   `json:"background"`
+	CurrentStatus string   `json:"current_status"`
+	Aliases       []string `json:"aliases,omitempty"`
+	UpdatedAt     string   `json:"updated_at"`
 }
 
 type codexRelationshipView struct {
@@ -94,6 +95,7 @@ func codexCharacterViewFromRow(row *ent.Character) codexCharacterView {
 		Personality:   row.Personality,
 		Background:    row.Background,
 		CurrentStatus: row.CurrentStatus,
+		Aliases:       append([]string(nil), row.Aliases...),
 		UpdatedAt:     row.UpdatedAt.Format(time.RFC3339),
 	}
 }

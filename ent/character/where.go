@@ -665,6 +665,16 @@ func CurrentStatusContainsFold(v string) predicate.Character {
 	return predicate.Character(sql.FieldContainsFold(FieldCurrentStatus, v))
 }
 
+// AliasesIsNil applies the IsNil predicate on the "aliases" field.
+func AliasesIsNil() predicate.Character {
+	return predicate.Character(sql.FieldIsNull(FieldAliases))
+}
+
+// AliasesNotNil applies the NotNil predicate on the "aliases" field.
+func AliasesNotNil() predicate.Character {
+	return predicate.Character(sql.FieldNotNull(FieldAliases))
+}
+
 // StateVersionedEQ applies the EQ predicate on the "state_versioned" field.
 func StateVersionedEQ(v bool) predicate.Character {
 	return predicate.Character(sql.FieldEQ(FieldStateVersioned, v))
