@@ -131,7 +131,8 @@ func (r *DerivedTaskRepository) Complete(
 	status := chapterderivedtask.StatusFailed
 	if success {
 		status = chapterderivedtask.StatusReady
-		lastError = ""
+		// success 时通常清空错误；若 lastError 非空，表示“完成但降级”（如结构化抽取失败），
+		// 保留该说明供界面/日志观察，避免静默丢失。
 	}
 	lastError = boundedDerivedTaskError(lastError)
 	_, err := r.client.ChapterDerivedTask.UpdateOneID(taskID).Where(

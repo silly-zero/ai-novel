@@ -77,6 +77,7 @@ type codexWorldView struct {
 type codexMemoryView struct {
 	ID            string `json:"id"`
 	Content       string `json:"content"`
+	Type          string `json:"type,omitempty"`
 	ChapterIndex  int    `json:"chapter_index,omitempty"`
 	ChapterID     string `json:"chapter_id,omitempty"`
 	ChapterStatus string `json:"chapter_status,omitempty"`
@@ -198,6 +199,9 @@ func (s *Server) HandleGetCodex(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: row.CreatedAt.Format(time.RFC3339),
 		}
 		if metadata := row.Metadata; metadata != nil {
+			if value, ok := metadata["type"].(string); ok {
+				view.Type = value
+			}
 			if value, ok := metadata["chapter_index"].(float64); ok {
 				view.ChapterIndex = int(value)
 			}

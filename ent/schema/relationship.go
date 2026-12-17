@@ -6,6 +6,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 // Relationship holds the schema definition for the Relationship entity.
@@ -35,5 +36,12 @@ func (Relationship) Edges() []ent.Edge {
 		edge.To("target_character", Character.Type).
 			Unique().
 			Required(),
+	}
+}
+
+// Indexes of the Relationship.
+func (Relationship) Indexes() []ent.Index {
+	return []ent.Index{
+		index.Fields("novel_id"),
 	}
 }

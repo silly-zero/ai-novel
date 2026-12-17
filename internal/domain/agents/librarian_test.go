@@ -1257,3 +1257,51 @@ func TestLibrarianPropagatesRetrievalFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestLibrarianDiversifiesMemoryTypesAndLabelsThem(t *testing.T) {
+	embedder := &librarianEmbedderFake{vectors: [][]float32{{1}}}
+	store := &librarianVectorStoreFake{results: [][]memory.SearchResult{{
+		{Entry: &memory.MemoryEntry{ID: "1", Content: "事件A", Metadata: map[string]any{"type": "event"}}, Score: 0.95},
+		{Entry: &memory.MemoryEntry{ID: "2", Content: "事件B", Metadata: map[string]any{"type": "event"}}, Score: 0.94},
+		{Entry: &memory.MemoryEntry{ID: "3", Content: "伏笔C", Metadata: map[string]any{"type": "foreshadow"}}, Score: 0.90},
+	}}}
+	agent := NewLibrarianAgent(
+		librarianLLMFake{response: `{"character_names":[],"world_settings":[],"search_queries":["query"]}`},
+		embedder,
+		store,
+		nil,
+		nil,
+		LibrarianConfig{SearchOptions: memory.SearchOptions{CandidateLimit: 100, ResultLimit: 10, MinSimilarity: 0.5}, MaxQueries: 1, MaxContextMemories: 2},
+	)
+
+	result, err := agent.Run(context.Background(), &GenerationState{NovelID: "novel", ChapterIndex: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "【前情提要与伏笔】\n- [事件] 事件A\n- [伏笔] 伏笔C\n"
+	if result.Context != want {
+		t.Fatalf("Context = %q, want %q", result.Context, want)
+	}
+}
+
+func TestLibrarianKeepsLegacyMemoriesWithoutTypeLabel(t *testing.T) {
+	embedder := &librarianEmbedderFake{vectors: [][]float32{{1}}}
+	store := &librarianVectorStoreFake{results: [][]memory.SearchResult{{
+		{Entry: &memory.MemoryEntry{ID: "1", Content: "旧记忆"}, Score: 0.9},
+	}}}
+	agent := NewLibrarianAgent(
+		librarianLLMFake{response: `{"character_names":[],"world_settings":[],"search_queries":["query"]}`},
+		embedder,
+		store,
+		nil,
+		nil,
+		librarianTestConfig(),
+	)
+	result, err := agent.Run(context.Background(), &GenerationState{NovelID: "novel", ChapterIndex: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Context != "【前情提要与伏笔】\n- 旧记忆\n" {
+		t.Fatalf("Context = %q", result.Context)
+	}
+}

@@ -246,7 +246,8 @@ func (a *WorldAgent) Run(ctx context.Context, state *GenerationState) (*Generati
 	// 抽取失败时不清空已有世界观状态：仅在无错误时才写回（可能是空更新）。
 	if extractErr != nil {
 		if isWorldStructuredFailure(extractErr) {
-			// 结构化输出仍然无效：视为无新增，保留原状，不阻断派生流程。
+			// 结构化输出仍然无效：视为无新增，保留原状，不阻断派生流程，但标记降级以便观察。
+			state.DerivedDegradedReason = "world structured extraction failed after repair"
 			return state, nil
 		}
 		return state, extractErr

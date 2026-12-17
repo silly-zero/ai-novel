@@ -1541,65 +1541,17 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 	if request.OutlineStart != nil {
 		outlineStart, outlineEnd = *request.OutlineStart, *request.OutlineEnd
 	}
-	generationID, err := agents.NewGenerationID()
-	if err != nil {
-		http.Error(w, "failed to create generation id", http.StatusInternalServerError)
+	session := s.admitGeneration(w, r, novelIDInt, generationSessionOptions{startMessage: "生成已开始"})
+	if session == nil {
 		return
 	}
-	deadlineCtx, deadlineCancel := context.WithTimeout(r.Context(), s.config.GenerationTimeout)
-	defer deadlineCancel()
-	// 请求级用量记录器：适配器通过 ctx 上报每次模型调用的 token 用量，终态时汇总返回。
-	usageRecorder := &modeldomain.UsageRecorder{}
-	deadlineCtx = modeldomain.WithUsageRecorder(deadlineCtx, usageRecorder)
-	generationCtx, cancelGeneration := context.WithCancelCause(deadlineCtx)
-	defer cancelGeneration(context.Canceled)
-	if !s.generationGuard.acquire(
-		novelIDInt,
-		generationID,
-		generationCtx,
-		cancelGeneration,
-	) {
-		http.Error(w, "该小说正在生成，请等待当前任务完成后再试", http.StatusConflict)
-		return
-	}
-	leaseOwnedByHandler := true
-	defer func() {
-		if leaseOwnedByHandler {
-			s.generationGuard.release(novelIDInt, generationID)
-		}
-	}()
-	if !s.modelCapacity.tryAcquire() {
-		w.Header().Set("Retry-After", "1")
-		http.Error(w, "模型正在处理其他任务，请稍后再试", http.StatusTooManyRequests)
-		return
-	}
-	capacityOwnedByHandler := true
-	defer func() {
-		if capacityOwnedByHandler {
-			s.modelCapacity.release()
-		}
-	}()
+	defer session.close()
+	generationID := session.generationID
+	ctx := session.ctx
+	usageRecorder := session.usage
+	sse := session.sse
+	cancelGeneration := session.cancelGeneration
 
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		logGenerationDiagnostic(
-			generationID,
-			"admission",
-			"error",
-			"write_deadline_clear_failed",
-			nil,
-		)
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache, no-store")
-	w.Header().Set("Connection", "keep-alive")
-
-	if _, ok := w.(http.Flusher); !ok {
-		http.Error(w, "Streaming unsupported!", http.StatusInternalServerError)
-		return
-	}
-	sse := newGenerationSSEWriter(w, http.NewResponseController(w))
-
-	ctx := generationCtx
 	finishSync := func(runErr error, finalState *agents.GenerationState) {
 		cause := s.generationGuard.finish(novelIDInt, generationID)
 		result := classifyGenerationResult(
@@ -1609,10 +1561,7 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			finalState,
 		)
 		result.Usage = usageSnapshot(usageRecorder)
-		s.generationGuard.release(novelIDInt, generationID)
-		leaseOwnedByHandler = false
-		s.modelCapacity.release()
-		capacityOwnedByHandler = false
+		session.release()
 		if r.Context().Err() == nil {
 			if terminalErr := sse.terminal(result); terminalErr != nil {
 				logGenerationDiagnostic(generationID, "terminal_delivery", "error", "terminal_delivery_failed", nil)
@@ -1620,14 +1569,6 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 				logGenerationDiagnostic(generationID, "terminal_delivery", "success", "", nil)
 			}
 		}
-	}
-
-	if err := sse.send("start", map[string]string{
-		"generation_id": generationID,
-		"message":       "生成已开始",
-	}); err != nil {
-		cancelGeneration(err)
-		return
 	}
 
 	var initialNovelUpdatedAt time.Time
@@ -1799,8 +1740,8 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resultChan := make(chan generationResult, 1)
-	leaseOwnedByHandler = false
-	capacityOwnedByHandler = false
+	// 后台 goroutine 接管 lease/capacity 的生命周期；defer session.close() 只负责上下文清理。
+	session.detach()
 	go func() {
 		finalState, runErr := s.engine.RunChapterGeneration(ctx, prepared)
 		failedStage := "chapter_generation"
@@ -1844,9 +1785,10 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			defer cancelPostprocess()
 			saveCtx, saveCancel := context.WithTimeout(postprocessCtx, 10*time.Second)
 			var chapterIDs []int
+			var splitSegments []string
 			var saveErr error
 			if splitCount >= 2 {
-				chapterIDs, saveErr = saveSplitChapters(saveCtx, s.chapterStore, chapterTarget, finalState, generationID, splitCount)
+				chapterIDs, splitSegments, saveErr = saveSplitChapters(saveCtx, s.chapterStore, chapterTarget, finalState, generationID, splitCount)
 			} else {
 				var singleID int
 				singleID, saveErr = s.chapterStore.Save(saveCtx, chapterTarget, finalState)
@@ -1871,16 +1813,18 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 					result.ChapterIDs = ids
 					result.Message = fmt.Sprintf("因篇幅较长已自动拆为 %d 章", len(ids))
 				}
-				for _, chapterID := range chapterIDs {
+				for index, chapterID := range chapterIDs {
 					chapterState := finalState
 					if len(chapterIDs) > 1 {
-						chapterState = &agents.GenerationState{
-							GenerationID:               generationID,
-							NovelID:                    novelID,
-							ChapterID:                  strconv.Itoa(chapterID),
-							Draft:                      finalState.Draft,
-							ContinuityExtractionFailed: true,
-						}
+						// 拆章后每章各自派生：必须带上该章自己的序号与分段正文，
+						// 否则角色/世界观派生会因 ChapterIndex=0 校验失败，记忆也会错误地按整篇生成。
+						chapterState = splitDerivedChapterState(
+							novelID,
+							generationID,
+							chapterID,
+							chapterTarget.Order+index,
+							splitSegments[index],
+						)
 					}
 					publishErr := s.engine.PublishChapterGenerated(postprocessCtx, chapterState)
 					statusCtx, statusCancel := context.WithTimeout(s.lifecycleCtx, 10*time.Second)
@@ -1898,8 +1842,7 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		s.generationGuard.release(novelIDInt, generationID)
-		s.modelCapacity.release()
+		s.releaseGenerationAdmission(novelIDInt, generationID)
 		result.Usage = usageSnapshot(usageRecorder)
 		resultChan <- result
 	}()

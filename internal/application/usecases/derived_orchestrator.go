@@ -149,9 +149,19 @@ func (o *DerivedOrchestrator) runHandler(
 	if handlerErr == nil {
 		handlerErr = context.Cause(handlerCtx)
 	}
+	// 降级：处理器完成但结果不可信（如结构化抽取重试后仍失败），不阻断流程，
+	// 任务按完成结算但保留降级原因，便于日志/设定集界面观察。
+	degradedErr, degraded := novel.IsDegraded(handlerErr)
+	if degraded {
+		handlerErr = nil
+	}
 	cancelHandler()
 	settlementCtx, cancelSettlement := o.settlementContext(ctx)
-	completeErr := o.repo.Complete(settlementCtx, task.ID, chapterID, event.GenerationID, task.LeaseToken, time.Now(), handlerErr == nil, errorString(handlerErr))
+	lastError := errorString(handlerErr)
+	if degraded {
+		lastError = degradedErr.Error()
+	}
+	completeErr := o.repo.Complete(settlementCtx, task.ID, chapterID, event.GenerationID, task.LeaseToken, time.Now(), handlerErr == nil, lastError)
 	cancelSettlement()
 	var errs []error
 	if handlerErr != nil {

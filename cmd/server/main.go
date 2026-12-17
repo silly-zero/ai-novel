@@ -154,7 +154,8 @@ func run() error {
 	worldUC := usecases.NewWorldUseCase(worldAgent)
 	derivedRepo := database.NewDerivedTaskRepository(dbClient.Client)
 	derivedOrchestrator := usecases.NewDerivedOrchestrator(derivedRepo, usecases.DerivedOrchestratorConfig{
-		HandlerTimeout:    cfg.App.GenerationTimeout,
+		// 与 HTTP 侧派生预算保持一致：handler 超时使用 derived_timeout（而非正文生成超时）。
+		HandlerTimeout:    cfg.App.DerivedTimeout,
 		SettlementTimeout: 5 * time.Second,
 	})
 	for key, handler := range map[string]usecases.DerivedHandler{

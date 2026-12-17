@@ -6,6 +6,7 @@ import (
 
 	"github.com/ai-novel/studio/internal/domain/agents"
 	"github.com/ai-novel/studio/internal/domain/events"
+	"github.com/ai-novel/studio/internal/domain/novel"
 )
 
 type worldStateAgent interface {
@@ -48,6 +49,16 @@ func (uc *WorldUseCase) HandleChapterGenerated(ctx context.Context, event events
 	_, err := uc.agent.Run(ctx, state)
 	if err != nil {
 		return err
+	}
+	if state.DerivedDegradedReason != "" {
+		log.Printf(
+			"[World] 世界观处理降级: generation_id=%s novel_id=%s chapter_id=%s reason=%s",
+			e.GenerationID,
+			e.NovelID,
+			e.ChapterID,
+			state.DerivedDegradedReason,
+		)
+		return &novel.DerivedDegradedError{Reason: state.DerivedDegradedReason}
 	}
 
 	log.Printf(

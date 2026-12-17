@@ -731,3 +731,74 @@ func TestOpenAIAdapterReportsUsageFromStreamAndGenerate(t *testing.T) {
 		t.Fatalf("generate usage = %#v, want total 30", got)
 	}
 }
+
+func TestOpenAIAdapterStreamGenerateIdleTimeoutIsRetryable(t *testing.T) {
+	// 第一轮在输出任何内容前挂起（模拟网关卡死），空闲超时应中断本轮并按可重试处理；
+	// 第二轮正常返回，StreamGenerate 应自动重试成功。
+	stalledReader, _ := schema.Pipe[*schema.Message](1)
+	model := &adapterTestChatModel{results: []streamTestResult{
+		{stream: stalledReader},
+		{stream: schema.StreamReaderFromArray([]*schema.Message{
+			schema.AssistantMessage("完整正文", nil),
+		})},
+	}}
+	adapter := &OpenAIAdapter{
+		chatModel:         model,
+		retryPolicy:       noWaitRetryPolicy(3),
+		streamIdleTimeout: 20 * time.Millisecond,
+	}
+	var content string
+	err := adapter.StreamGenerate(context.Background(), "system", "user", func(chunk string) error {
+		content += chunk
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("StreamGenerate() error = %v, want retry success", err)
+	}
+	if model.calls != 2 {
+		t.Fatalf("model calls = %d, want 2 (one idle timeout + one retry)", model.calls)
+	}
+	if content != "完整正文" {
+		t.Fatalf("content = %q, want %q", content, "完整正文")
+	}
+}
+
+func TestOpenAIAdapterStreamGenerateIdleTimeoutAfterContentFailsWithoutRetry(t *testing.T) {
+	// 已有内容输出后发生空闲超时，不应重试（否则会重复正文），直接返回可重试错误由上层决定。
+	stalledReader, stalledWriter := schema.Pipe[*schema.Message](1)
+	stalledWriter.Send(schema.AssistantMessage("已输出部分", nil), nil)
+	model := &adapterTestChatModel{results: []streamTestResult{{stream: stalledReader}}}
+	adapter := &OpenAIAdapter{
+		chatModel:         model,
+		retryPolicy:       noWaitRetryPolicy(3),
+		streamIdleTimeout: 20 * time.Millisecond,
+	}
+	err := adapter.StreamGenerate(context.Background(), "system", "user", func(string) error { return nil })
+	var providerErr *ProviderError
+	if !errors.As(err, &providerErr) || !providerErr.Retryable {
+		t.Fatalf("StreamGenerate() error = %v, want retryable provider timeout", err)
+	}
+	if model.calls != 1 {
+		t.Fatalf("model calls = %d, want 1 (no retry after content)", model.calls)
+	}
+}
+
+func TestNewOpenAIAdapterStreamModelHasNoTotalTimeout(t *testing.T) {
+	// 流式模型必须使用无总超时的 HTTP 客户端，否则 http.Client.Timeout 会覆盖整条 SSE 流。
+	adapter, err := NewOpenAIAdapter(context.Background(), ChatConfig{
+		APIKey:    "chat-test-key",
+		BaseURL:   "http://127.0.0.1:1",
+		Model:     "chat-test-model",
+		MaxTokens: 100,
+		Timeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewOpenAIAdapter returned error: %v", err)
+	}
+	if adapter.streamModel == nil {
+		t.Fatal("streamModel was not initialized")
+	}
+	if adapter.streamModel == adapter.chatModel {
+		t.Fatal("streamModel should be a dedicated instance without total timeout")
+	}
+}

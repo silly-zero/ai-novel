@@ -169,15 +169,27 @@ func TestValidateGeneratedContentIssuesAreStableAndBounded(t *testing.T) {
 	}
 }
 
-func TestHasContinuousRestartSignalsRequiresMultipleEarlySignals(t *testing.T) {
-	if !HasContinuousRestartSignals("他回到大学宿舍，想起自己刚刚觉醒。第一次人生模拟，人生模拟结束。") {
-		t.Fatal("expected multiple restart signals to be detected")
+func TestHasContinuousRestartSignalsDetectsRepeatedOpening(t *testing.T) {
+	previous := strings.Repeat("林云推开石门，停在密室入口，火把照亮墙上的古老符文。", 20)
+	previousRunes := []rune(previous)
+	// 当前段开头逐字重复上一段结尾：说明模型没有承接现场而是重写已发生内容。
+	restart := string(previousRunes[len(previousRunes)-300:]) + "随后他才发现石门后面还有一条暗道。"
+	if !HasContinuousRestartSignals(previous, restart) {
+		t.Fatal("repeated opening from previous tail was not detected as a restart")
 	}
-	if HasContinuousRestartSignals("他握紧手中的钥匙，继续走向石门。") {
+	// 正常续写：开头承接但表述不同。
+	continuation := "火把的光摇曳了一下，林云没有立刻迈步，而是先侧耳听密室深处的动静。"
+	if HasContinuousRestartSignals(previous, continuation) {
 		t.Fatal("ordinary continuation was treated as a restart")
 	}
-	if HasContinuousRestartSignals("大学宿舍只是旧日回忆，随后他回到秘境现场。") {
-		t.Fatal("a single retrospective signal was treated as a restart")
+	// 单句偶然重复不应判定为回退。
+	singleEcho := "他想起林云推开石门时的犹豫，然后继续向前走。"
+	if HasContinuousRestartSignals(previous, singleEcho) {
+		t.Fatal("a single echoed sentence was treated as a restart")
+	}
+	// 没有上一段（首段）时不判定。
+	if HasContinuousRestartSignals("", previous) {
+		t.Fatal("empty previous tail should never be treated as a restart")
 	}
 }
 func hasGeneratedContentIssue(issues []GeneratedContentIssue, code string) bool {

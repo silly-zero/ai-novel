@@ -287,18 +287,85 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 		return memories[i].order < memories[j].order
 	})
 	if len(memories) > l.config.MaxContextMemories {
-		memories = memories[:l.config.MaxContextMemories]
+		memories = selectDiverseMemories(memories, l.config.MaxContextMemories)
 	}
 	if len(memories) > 0 {
 		contextBuilder.WriteString("【前情提要与伏笔】\n")
 		for _, ranked := range memories {
-			fmt.Fprintf(&contextBuilder, "- %s\n", strings.TrimSpace(ranked.result.Entry.Content))
+			label := memoryTypeLabel(ranked.result.Entry)
+			if label != "" {
+				fmt.Fprintf(&contextBuilder, "- [%s] %s\n", label, strings.TrimSpace(ranked.result.Entry.Content))
+			} else {
+				fmt.Fprintf(&contextBuilder, "- %s\n", strings.TrimSpace(ranked.result.Entry.Content))
+			}
 		}
 	}
 
 	state.Context = contextBuilder.String()
 	state.CanonConstraints = canonConstraints
 	return state, nil
+}
+
+// selectDiverseMemories 在按相似度排序的候选中优先保证每种记忆类型至少入选一条，
+// 再用剩余名额按原顺序补齐，避免同一章的多条同类事实占满上下文、挤掉伏笔或角色状态。
+// 没有 type 元数据（旧记忆）的条目视为无类型，按原顺序参与补齐。
+func selectDiverseMemories(memories []rankedMemory, limit int) []rankedMemory {
+	if limit <= 0 || len(memories) <= limit {
+		return memories
+	}
+	selected := make([]rankedMemory, 0, limit)
+	selectedIndex := make(map[int]bool, limit)
+	seenType := make(map[string]bool)
+	for index, ranked := range memories {
+		kind := memoryTypeOf(ranked.result.Entry)
+		if kind == "" || seenType[kind] {
+			continue
+		}
+		seenType[kind] = true
+		selected = append(selected, ranked)
+		selectedIndex[index] = true
+		if len(selected) == limit {
+			return selected
+		}
+	}
+	for index, ranked := range memories {
+		if selectedIndex[index] {
+			continue
+		}
+		selected = append(selected, ranked)
+		if len(selected) == limit {
+			break
+		}
+	}
+	return selected
+}
+
+func memoryTypeOf(entry *memory.MemoryEntry) string {
+	if entry == nil || entry.Metadata == nil {
+		return ""
+	}
+	value, ok := entry.Metadata["type"].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+func memoryTypeLabel(entry *memory.MemoryEntry) string {
+	switch memoryTypeOf(entry) {
+	case MemoryTypeEvent:
+		return "事件"
+	case MemoryTypeCharacter:
+		return "角色"
+	case MemoryTypeRelationship:
+		return "关系"
+	case MemoryTypeWorld:
+		return "设定"
+	case MemoryTypeForeshadow:
+		return "伏笔"
+	default:
+		return ""
+	}
 }
 
 func (l *LibrarianAgent) loadCharacterCatalog(

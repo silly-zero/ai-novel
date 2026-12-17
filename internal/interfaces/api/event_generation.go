@@ -11,7 +11,6 @@ import (
 
 	"github.com/ai-novel/studio/internal/application/workflows"
 	"github.com/ai-novel/studio/internal/domain/agents"
-	modeldomain "github.com/ai-novel/studio/internal/domain/model"
 )
 
 type continuousSegmentEngine interface {
@@ -30,43 +29,16 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	chapterCount := *request.EventChapterCount
 	novelID := *request.NovelID
 	startOrder := *request.ChapterIndex
-	generationID, err := agents.NewGenerationID()
-	if err != nil {
-		http.Error(w, "failed to create generation id", http.StatusInternalServerError)
+	session := s.admitGeneration(w, r, novelID, generationSessionOptions{startMessage: "连续情节生成已开始"})
+	if session == nil {
 		return
 	}
-	generationBase, deadlineCancel := context.WithTimeout(r.Context(), s.config.GenerationTimeout)
-	defer deadlineCancel()
-	usageRecorder := &modeldomain.UsageRecorder{}
-	generationBase = modeldomain.WithUsageRecorder(generationBase, usageRecorder)
-	generationCtx, cancel := context.WithCancelCause(generationBase)
-	defer cancel(context.Canceled)
-	if !s.generationGuard.acquire(novelID, generationID, generationCtx, cancel) {
-		http.Error(w, "该小说正在生成，请等待当前任务完成后再试", http.StatusConflict)
-		return
-	}
-	defer s.generationGuard.release(novelID, generationID)
-	if !s.modelCapacity.tryAcquire() {
-		w.Header().Set("Retry-After", "1")
-		http.Error(w, "模型正在处理其他任务，请稍后再试", http.StatusTooManyRequests)
-		return
-	}
-	defer s.modelCapacity.release()
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		http.Error(w, "stream setup failed", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache, no-store")
-	w.Header().Set("Connection", "keep-alive")
-	if _, ok := w.(http.Flusher); !ok {
-		http.Error(w, "Streaming unsupported!", http.StatusInternalServerError)
-		return
-	}
-	sse := newGenerationSSEWriter(w, http.NewResponseController(w))
-	if err := sse.send("start", map[string]string{"generation_id": generationID, "message": "连续情节生成已开始"}); err != nil {
-		return
-	}
+	defer session.close()
+	generationID := session.generationID
+	generationCtx := session.ctx
+	usageRecorder := session.usage
+	sse := session.sse
+	cancel := session.cancelGeneration
 
 	loadCtx, loadCancel := context.WithTimeout(generationCtx, 5*time.Second)
 	novelRow, err := s.db.Novel.Get(loadCtx, novelID)
@@ -291,7 +263,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			break
 		}
 		chapters = append(chapters, strings.TrimSpace(finalState.Draft))
-		if !previousContinuity.IsEmpty() && agents.HasContinuousRestartSignals(chapters[len(chapters)-1]) {
+		if !previousContinuity.IsEmpty() && agents.HasContinuousRestartSignals(previousChapterTail, chapters[len(chapters)-1]) {
 			// 回退时间线的那一章不可用：丢弃后再结束批次，只保留此前的章节。
 			chapters = chapters[:len(chapters)-1]
 			partialErr = errors.New("continuous segment restarted an earlier timeline")

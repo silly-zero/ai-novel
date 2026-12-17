@@ -24,7 +24,11 @@ import (
 // OpenAIAdapter 将 Eino 的 ChatModel 适配为领域层的 LLMService
 type OpenAIAdapter struct {
 	chatModel   model.ChatModel
+	streamModel model.ChatModel
 	retryPolicy retryPolicy
+
+	// streamIdleTimeout 为流式读取两次 chunk 之间的最长空闲等待，<=0 时使用 attemptTimeout。
+	streamIdleTimeout time.Duration
 
 	cfg    ChatConfig
 	client *http.Client
@@ -47,7 +51,11 @@ type ChatConfig struct {
 // 部分 OpenAI 兼容网关（如 DeepSeek）在 HTTP/2 下响应体读取可能长时间不结束（http2pipe 卡死），
 // 而 HTTP/1.1 稳定。这里禁用 h2，避免派生/生成请求在网络层挂起。
 func newLLMHTTPClient(timeout time.Duration) *http.Client {
-	transport := &http.Transport{
+	return &http.Client{Transport: newLLMTransport(), Timeout: timeout}
+}
+
+func newLLMTransport() *http.Transport {
+	return &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:     false,
@@ -58,7 +66,26 @@ func newLLMHTTPClient(timeout time.Duration) *http.Client {
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
-	return &http.Client{Transport: transport, Timeout: timeout}
+}
+
+// newLLMStreamChatModel 为流式正文生成构建独立的 Eino ChatModel。
+// 关键点：http.Client.Timeout 会覆盖整个响应体读取（包括 SSE 流），
+// 单章 2500–5000 字加多次重写很容易接近或超过 chat.timeout（默认 5m），
+// 一旦到点 Go 会直接取消请求并把正常生成误判为流错误。
+// 因此流式客户端不设置总超时，改为：
+//   - 请求级超时由上层 generation_timeout 控制；
+//   - 读流空闲超时由 StreamGenerate 中每次 Recv 的 attemptTimeout 控制（单次等待上限）。
+func newLLMStreamChatModel(ctx context.Context, config ChatConfig, maxTokens int) (model.ChatModel, error) {
+	streamClient := &http.Client{Transport: newLLMTransport()}
+	return openai.NewChatModel(ctx, &openai.ChatModelConfig{
+		APIKey:          config.APIKey,
+		BaseURL:         config.BaseURL,
+		Model:           config.Model,
+		MaxTokens:       &maxTokens,
+		Temperature:     config.Temperature,
+		ReasoningEffort: reasoningEffortLevel(config.ReasoningEffort),
+		HTTPClient:      streamClient,
+	})
 }
 
 func NewOpenAIAdapter(ctx context.Context, config ChatConfig) (*OpenAIAdapter, error) {
@@ -81,9 +108,14 @@ func NewOpenAIAdapter(ctx context.Context, config ChatConfig) (*OpenAIAdapter, e
 	if err != nil {
 		return nil, fmt.Errorf("failed to init eino openai component: %w", err)
 	}
+	streamModel, err := newLLMStreamChatModel(ctx, config, maxTokens)
+	if err != nil {
+		return nil, fmt.Errorf("failed to init eino openai stream component: %w", err)
+	}
 
 	return &OpenAIAdapter{
 		chatModel:   cm,
+		streamModel: streamModel,
 		retryPolicy: defaultRetryPolicy(),
 		cfg:         config,
 		client:      httpClient,
@@ -355,7 +387,15 @@ func (a *OpenAIAdapter) streamGenerateAttempt(
 	onChunk func(string) error,
 ) (streamAttemptResult, error) {
 	var result streamAttemptResult
-	sr, err := a.chatModel.Stream(ctx, messagesFor(systemPrompt, userPrompt))
+	streamModel := a.streamModel
+	if streamModel == nil {
+		streamModel = a.chatModel
+	}
+	// 用可取消的子 context 发起本次流请求：空闲超时或调用方取消时 cancel 会关闭底层
+	// HTTP 响应体，保证阻塞在 Recv 的 goroutine 能真正退出。
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	sr, err := streamModel.Stream(streamCtx, messagesFor(systemPrompt, userPrompt))
 	if err != nil {
 		return result, normalizeProviderError("chat stream start", ctx, err)
 	}
@@ -372,15 +412,45 @@ func (a *OpenAIAdapter) streamGenerateAttempt(
 	watcher.Go(func() {
 		select {
 		case <-ctx.Done():
+			cancelStream()
 			closeStream()
 		case <-streamDone:
 		}
 	})
 	defer func() {
 		close(streamDone)
+		cancelStream()
 		closeStream()
 		watcher.Wait()
 	}()
+
+	// 单条流只起一个读流 goroutine，持续 Recv 并投递到 recvCh；
+	// 主循环用空闲计时器等待，避免每读一个 chunk 都新建 goroutine。
+	type streamRecvResult struct {
+		msg *schema.Message
+		err error
+	}
+	recvCh := make(chan streamRecvResult, 1)
+	pumpDone := make(chan struct{})
+	defer close(pumpDone)
+	go func() {
+		for {
+			msg, recvErr := sr.Recv()
+			select {
+			case recvCh <- streamRecvResult{msg: msg, err: recvErr}:
+			case <-pumpDone:
+				return
+			}
+			if recvErr != nil {
+				return
+			}
+		}
+	}()
+
+	idleTimeout := a.streamIdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = attemptTimeout
+	}
 
 	var pendingContent strings.Builder
 	finishReason := ""
@@ -388,7 +458,34 @@ func (a *OpenAIAdapter) streamGenerateAttempt(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return result, ctxErr
 		}
-		msg, recvErr := sr.Recv()
+		// 流式客户端不设 http.Client.Timeout（它覆盖整条 SSE 流，会误杀正常长输出），
+		// 改为每次 Recv 单独限时：等待超过空闲超时无新 chunk 视为网关挂起，
+		// 关闭流并按可重试错误处理。每次收到 chunk 后超时重新计时，因此不限制总生成时长。
+		timer := time.NewTimer(idleTimeout)
+		var (
+			msg      *schema.Message
+			recvErr  error
+			timedOut bool
+		)
+		select {
+		case r := <-recvCh:
+			timer.Stop()
+			msg, recvErr = r.msg, r.err
+		case <-timer.C:
+			timedOut = true
+		}
+		if timedOut {
+			// 关闭底层流以让阻塞在 Recv 的 goroutine 退出，再按可重试的 provider 超时返回。
+			closeStream()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return result, ctxErr
+			}
+			return result, &ProviderError{
+				Operation: "chat stream receive",
+				Retryable: true,
+				Cause:     context.DeadlineExceeded,
+			}
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return result, ctxErr
 		}

@@ -6,6 +6,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 // Character holds the schema definition for the Character entity.
@@ -37,5 +38,12 @@ func (Character) Edges() []ent.Edge {
 		edge.To("state_versions", CharacterStateVersion.Type),
 		edge.To("source_relationship_state_versions", RelationshipStateVersion.Type),
 		edge.To("target_relationship_state_versions", RelationshipStateVersion.Type),
+	}
+}
+
+// Indexes of the Character.
+func (Character) Indexes() []ent.Index {
+	return []ent.Index{
+		index.Fields("novel_id", "name"),
 	}
 }

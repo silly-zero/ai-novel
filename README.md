@@ -157,7 +157,7 @@ ai-novel/
      --data-raw '{"novel_id":1,"idea":"主角能听懂动物语言","chapter_index":1,"editor_notes":"保持轻松幽默的语气，禁用第一人称","manual_context":"青阳镇位于群山脚下，镇北有一条小河"}'
    ```
 
-   SSE 过程事件依次包括 `start`、`context_meta`、`token` 和可能出现的 `retry`；每个请求最后只发送一次 `terminal`，状态为 `success`、`error` 或 `cancelled`。
+   SSE 过程事件依次包括 `start`、`context_meta`、`context_detail`、`stage`、`token` 和可能出现的 `retry`；每个请求最后只发送一次 `terminal`，状态为 `success`、`error` 或 `cancelled`。`context_meta` 只含安全摘要，`context_detail` 携带本次实际使用的上下文正文；`stage` 表示生成阶段进度。
 
 4. **预览上下文 JSON（不写入章节）**:
    ```bash

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ai-novel/studio/internal/domain/agents"
 	"github.com/ai-novel/studio/internal/domain/events"
+	"github.com/ai-novel/studio/internal/domain/novel"
 )
 
 type characterStateAgent interface {
@@ -48,6 +49,16 @@ func (uc *CharacterUseCase) HandleChapterGenerated(ctx context.Context, event ev
 	_, err := uc.agent.Run(ctx, state)
 	if err != nil {
 		return err
+	}
+	if state.DerivedDegradedReason != "" {
+		log.Printf(
+			"[Character] 角色档案处理降级: generation_id=%s novel_id=%s chapter_id=%s reason=%s",
+			e.GenerationID,
+			e.NovelID,
+			e.ChapterID,
+			state.DerivedDegradedReason,
+		)
+		return &novel.DerivedDegradedError{Reason: state.DerivedDegradedReason}
 	}
 
 	log.Printf(

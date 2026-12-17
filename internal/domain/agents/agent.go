@@ -147,6 +147,7 @@ type GenerationState struct {
 	Critique                   string                       // 审查员的修改意见
 	Continuity                 ContinuityPacket             // 当前草稿对应的结构化接力状态
 	ContinuityExtractionFailed bool                         `json:"-"` // 本次接力提取失败，允许保存正文但不提供接力包
+	DerivedDegradedReason      string                       `json:"-"` // 派生处理完成但降级（如结构化抽取失败）的原因
 	ReviewFailureArea          string                       `json:"-"` // Reviewer 最终质量失败的固定安全区域
 	SaveEligible               bool                         `json:"-"` // 质量重试耗尽后允许基础校验通过的正文保存
 	RetryCount                 int                          // 重试次数

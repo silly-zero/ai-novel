@@ -6,6 +6,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 // WorldSetting holds the schema definition for the WorldSetting entity.
@@ -32,5 +33,12 @@ func (WorldSetting) Fields() []ent.Field {
 func (WorldSetting) Edges() []ent.Edge {
 	return []ent.Edge{
 		edge.To("state_versions", WorldStateVersion.Type),
+	}
+}
+
+// Indexes of the WorldSetting.
+func (WorldSetting) Indexes() []ent.Index {
+	return []ent.Index{
+		index.Fields("novel_id", "name"),
 	}
 }

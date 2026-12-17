@@ -1279,6 +1279,28 @@ func continuityPacketsEqual(left, right agents.ContinuityPacket) bool {
 	return true
 }
 
+// splitDerivedChapterState 为拆章后保存的每一章构造派生处理状态。
+// 每章必须使用自己的序号和分段正文：ChapterIndex 为 0 会让角色/世界观派生校验失败，
+// 使用整篇正文则会把整篇重复摘要进每一章的记忆。
+func splitDerivedChapterState(
+	novelID string,
+	generationID string,
+	chapterID int,
+	chapterOrder int,
+	draft string,
+) *agents.GenerationState {
+	return &agents.GenerationState{
+		GenerationID:               generationID,
+		NovelID:                    novelID,
+		ChapterID:                  strconv.Itoa(chapterID),
+		ChapterIndex:               chapterOrder,
+		Draft:                      draft,
+		ContinuityExtractionFailed: true,
+	}
+}
+
+// saveSplitChapters 将超长草稿拆成多章落库，同时返回与 chapterIDs 一一对应的分段正文，
+// 供后续逐章派生处理使用。
 func saveSplitChapters(
 	ctx context.Context,
 	store generationChapterStore,
@@ -1286,26 +1308,30 @@ func saveSplitChapters(
 	state *agents.GenerationState,
 	generationID string,
 	splitCount int,
-) ([]int, error) {
+) ([]int, []string, error) {
 	eventStore, ok := store.(eventGenerationChapterStore)
 	if !ok {
-		return nil, errors.New("chapter store does not support multi-chapter persistence")
+		return nil, nil, errors.New("chapter store does not support multi-chapter persistence")
 	}
 	if target == nil || state == nil {
-		return nil, errors.New("split chapter save requires target and state")
+		return nil, nil, errors.New("split chapter save requires target and state")
 	}
 	segments, splitErr := agents.SplitEventDraft(state.Draft, splitCount)
 	if splitErr != nil {
-		return nil, fmt.Errorf("%w: %v", errChapterTooLongToSplit, splitErr)
+		return nil, nil, fmt.Errorf("%w: %v", errChapterTooLongToSplit, splitErr)
 	}
 	if len(segments) != splitCount {
-		return nil, fmt.Errorf("split chapter produced %d segments, expected %d", len(segments), splitCount)
+		return nil, nil, fmt.Errorf("split chapter produced %d segments, expected %d", len(segments), splitCount)
 	}
 	targets, buildErr := buildSplitTargets(target, splitCount)
 	if buildErr != nil {
-		return nil, buildErr
+		return nil, nil, buildErr
 	}
-	return eventStore.SaveEvent(ctx, targets, generationID, segments)
+	ids, saveErr := eventStore.SaveEvent(ctx, targets, generationID, segments)
+	if saveErr != nil {
+		return nil, nil, saveErr
+	}
+	return ids, segments, nil
 }
 
 func buildSplitTargets(base *generationChapterTarget, count int) ([]*generationChapterTarget, error) {

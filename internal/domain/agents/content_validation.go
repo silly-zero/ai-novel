@@ -24,14 +24,15 @@ var (
 		"【上一章接力状态】",
 	}
 	generatedContentParagraphBoundary = regexp.MustCompile(`(?:\r\n|\n|\r)[\p{Zs}\t]*(?:\r\n|\n|\r)`)
-	continuousRestartPatterns         = []*regexp.Regexp{
-		regexp.MustCompile(`穿越到这个世界的[第\d一二三四五六七八九十百]+天`),
-		regexp.MustCompile(`第一次人生模拟`),
-		regexp.MustCompile(`刚刚觉醒`),
-		regexp.MustCompile(`人生模拟[，,、 ]*结束`),
-		regexp.MustCompile(`大学宿舍`),
-		regexp.MustCompile(`宿舍里`),
-	}
+)
+
+// 连续写作回退检测参数：上一段结尾与当前段开头若大段重合，说明模型没有承接现场、
+// 而是重写了已经发生过的内容（时间线回退）。阈值只依赖文本本身，不依赖具体小说题材。
+const (
+	restartProbeRunes         = 1200 // 参与比对的上一段结尾 / 当前段开头长度
+	restartOpeningWindowRunes = 200  // 当前段开头滑动窗口长度
+	restartOpeningMatchRatio  = 0.5  // 当前段开头有多少比例的窗口出现在上一段结尾中
+	restartMinSharedWindows   = 2    // 至少命中多少个窗口才判定为回退，避免单句偶然重复
 )
 
 type GeneratedContentIssue struct {
@@ -149,18 +150,58 @@ func ValidateGeneratedContentForBatch(content string) []GeneratedContentIssue {
 	return issues
 }
 
-func HasContinuousRestartSignals(content string) bool {
-	runes := []rune(strings.TrimSpace(content))
-	if len(runes) > 1200 {
-		content = string(runes[:1200])
+// HasContinuousRestartSignals 判断当前段是否在重写上一段已经写过的内容（时间线回退）。
+// 它只比较两段文本的结尾与开头是否大段重合，不依赖任何题材关键词：
+// 真正的续写应当从上一段最后现场继续，开头不该复述上一段结尾。
+// previousTail 为空时不做判定（首段没有可比较的对象）。
+func HasContinuousRestartSignals(previousTail, content string) bool {
+	previous := normalizeRestartText(previousTail)
+	current := normalizeRestartText(content)
+	if len(previous) == 0 || len(current) == 0 {
+		return false
 	}
-	matches := 0
-	for _, pattern := range continuousRestartPatterns {
-		if pattern.MatchString(content) {
-			matches++
+	previousRunes := []rune(previous)
+	if len(previousRunes) > restartProbeRunes {
+		previousRunes = previousRunes[len(previousRunes)-restartProbeRunes:]
+	}
+	currentRunes := []rune(current)
+	if len(currentRunes) > restartProbeRunes {
+		currentRunes = currentRunes[:restartProbeRunes]
+	}
+	window := restartOpeningWindowRunes
+	if len(currentRunes) < window {
+		window = len(currentRunes)
+	}
+	if window < 20 {
+		return false
+	}
+	// 上一段结尾用步长 1 建窗口集合，避免对齐误差漏判；当前段开头按四分之一窗口采样。
+	previousSet := make(map[string]struct{}, len(previousRunes))
+	for start := 0; start+window <= len(previousRunes); start++ {
+		previousSet[string(previousRunes[start:start+window])] = struct{}{}
+	}
+	step := window / 4
+	if step < 1 {
+		step = 1
+	}
+	totalWindows := 0
+	matchedWindows := 0
+	for start := 0; start+window <= len(currentRunes); start += step {
+		totalWindows++
+		if _, ok := previousSet[string(currentRunes[start:start+window])]; ok {
+			matchedWindows++
 		}
 	}
-	return matches >= 3
+	if totalWindows == 0 {
+		return false
+	}
+	return matchedWindows >= restartMinSharedWindows &&
+		float64(matchedWindows)/float64(totalWindows) >= restartOpeningMatchRatio
+}
+
+// normalizeRestartText 去掉空白与标点，避免排版差异影响重合判定。
+func normalizeRestartText(value string) string {
+	return normalizeEvidenceText(strings.TrimSpace(value))
 }
 
 // nonLengthBlockingIssues 过滤掉“字数超标”问题：超长由自动拆章处理，不触发删减重写；

@@ -485,3 +485,39 @@ func TestDerivedOrchestratorRunsHandlersConcurrently(t *testing.T) {
 		t.Fatalf("handlers did not run concurrently: %v", err)
 	}
 }
+
+func TestDerivedOrchestratorTreatsDegradedAsCompletedWithReason(t *testing.T) {
+	repo := &orchestratorRepoFake{status: novel.DerivedStatusReady}
+	orchestrator := NewDerivedOrchestrator(repo, DerivedOrchestratorConfig{HandlerTimeout: time.Minute, SettlementTimeout: time.Second})
+	for _, key := range novel.DerivedHandlerKeys {
+		key := key
+		if err := orchestrator.Register(key, func(context.Context, events.ChapterGeneratedEvent) error {
+			if key == novel.DerivedHandlerCharacter {
+				return &novel.DerivedDegradedError{Reason: "character structured extraction failed"}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := orchestrator.RunCurrent(context.Background(), events.ChapterGeneratedEvent{ChapterID: "1", GenerationID: "g"}); err != nil {
+		t.Fatalf("degraded run returned error: %v", err)
+	}
+	if len(repo.completions) != len(novel.DerivedHandlerKeys) {
+		t.Fatalf("completions = %d", len(repo.completions))
+	}
+	for index, success := range repo.completions {
+		if !success {
+			t.Fatalf("completion %d = false, degraded handler must still complete", index)
+		}
+	}
+	foundReason := false
+	for _, lastError := range repo.lastErrors {
+		if strings.Contains(lastError, "character structured extraction failed") {
+			foundReason = true
+		}
+	}
+	if !foundReason {
+		t.Fatalf("degraded reason was not recorded in lastErrors: %#v", repo.lastErrors)
+	}
+}

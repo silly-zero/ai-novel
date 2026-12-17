@@ -374,6 +374,7 @@ func (a *CharacterAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 	}
 	if !extractedAny {
 		if isCharacterStructuredFailure(firstErr) {
+			state.DerivedDegradedReason = "character structured extraction failed after repair"
 			return state, nil
 		}
 		if firstErr != nil {

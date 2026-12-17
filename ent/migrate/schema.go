@@ -38,6 +38,13 @@ var (
 				OnDelete:   schema.NoAction,
 			},
 		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "chapter_order_novel_chapters",
+				Unique:  false,
+				Columns: []*schema.Column{ChaptersColumns[4], ChaptersColumns[13]},
+			},
+		},
 	}
 	// ChapterDerivedTasksColumns holds the columns for the "chapter_derived_tasks" table.
 	ChapterDerivedTasksColumns = []*schema.Column{
@@ -104,6 +111,13 @@ var (
 		Name:       "characters",
 		Columns:    CharactersColumns,
 		PrimaryKey: []*schema.Column{CharactersColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "character_novel_id_name",
+				Unique:  false,
+				Columns: []*schema.Column{CharactersColumns[1], CharactersColumns[2]},
+			},
+		},
 	}
 	// CharacterStateVersionsColumns holds the columns for the "character_state_versions" table.
 	CharacterStateVersionsColumns = []*schema.Column{
@@ -169,6 +183,13 @@ var (
 		Name:       "memory_entries",
 		Columns:    MemoryEntriesColumns,
 		PrimaryKey: []*schema.Column{MemoryEntriesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "memoryentry_novel_id",
+				Unique:  false,
+				Columns: []*schema.Column{MemoryEntriesColumns[2]},
+			},
+		},
 	}
 	// NovelsColumns holds the columns for the "novels" table.
 	NovelsColumns = []*schema.Column{
@@ -263,6 +284,13 @@ var (
 				OnDelete:   schema.NoAction,
 			},
 		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "relationship_novel_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelationshipsColumns[1]},
+			},
+		},
 	}
 	// RelationshipStateVersionsColumns holds the columns for the "relationship_state_versions" table.
 	RelationshipStateVersionsColumns = []*schema.Column{
@@ -341,6 +369,13 @@ var (
 		Name:       "world_settings",
 		Columns:    WorldSettingsColumns,
 		PrimaryKey: []*schema.Column{WorldSettingsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "worldsetting_novel_id_name",
+				Unique:  false,
+				Columns: []*schema.Column{WorldSettingsColumns[1], WorldSettingsColumns[3]},
+			},
+		},
 	}
 	// WorldStateVersionsColumns holds the columns for the "world_state_versions" table.
 	WorldStateVersionsColumns = []*schema.Column{

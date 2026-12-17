@@ -5,6 +5,7 @@ import (
 
 	"entgo.io/ent"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 // MemoryEntry holds the schema definition for the MemoryEntry entity.
@@ -27,4 +28,11 @@ func (MemoryEntry) Fields() []ent.Field {
 // Edges of the MemoryEntry.
 func (MemoryEntry) Edges() []ent.Edge {
 	return nil
+}
+
+// Indexes of the MemoryEntry.
+func (MemoryEntry) Indexes() []ent.Index {
+	return []ent.Index{
+		index.Fields("novel_id"),
+	}
 }
