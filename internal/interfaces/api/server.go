@@ -408,6 +408,7 @@ func newServerWithConfig(engine generationEngine, db *ent.Client, cfg ServerConf
 	s.router.Put("/api/v1/chapters/{id}", s.HandleUpdateChapter)
 	s.router.Delete("/api/v1/chapters/{id}", s.HandleDeleteChapter)
 	s.router.Post("/api/v1/chapters/{id}/derived/retry", s.HandleRetryChapterDerived)
+	s.router.Post("/api/v1/chapters/{id}/revise", s.HandleReviseChapter)
 	s.router.Post("/api/v1/novel/generate", s.HandleGenerateChapter)
 	s.router.Post("/api/v1/novel/generate-event", func(w http.ResponseWriter, r *http.Request) {
 		request, err := decodeGenerateChapterRequest(w, r)
@@ -425,10 +426,14 @@ func newServerWithConfig(engine generationEngine, db *ent.Client, cfg ServerConf
 	s.router.Post("/api/v1/novels/{id}/generate/cancel", s.HandleCancelGeneration)
 	s.router.Post("/api/v1/novel/preview-context", s.HandlePreviewContext)
 	s.router.Get("/api/v1/novels/{id}/codex", s.HandleGetCodex)
+	s.router.Post("/api/v1/novels/{id}/characters", s.HandleCreateCodexCharacter)
 	s.router.Patch("/api/v1/novels/{id}/characters/{character_id}", s.HandlePatchCodexCharacter)
+	s.router.Post("/api/v1/novels/{id}/world-settings", s.HandleCreateCodexWorldSetting)
 	s.router.Patch("/api/v1/novels/{id}/world-settings/{setting_id}", s.HandlePatchCodexWorldSetting)
+	s.router.Post("/api/v1/novels/{id}/relationships", s.HandleCreateCodexRelationship)
 	s.router.Patch("/api/v1/novels/{id}/relationships/{relationship_id}", s.HandlePatchCodexRelationship)
 	s.router.Delete("/api/v1/novels/{id}/relationships/{relationship_id}", s.HandleDeleteCodexRelationship)
+	s.router.Patch("/api/v1/novels/{id}/memories/{memory_id}", s.HandlePatchCodexMemory)
 	s.router.Delete("/api/v1/novels/{id}/memories/{memory_id}", s.HandleDeleteCodexMemory)
 
 	return s
@@ -1450,14 +1455,16 @@ const (
 )
 
 type generationResult struct {
-	GenerationID string                  `json:"generation_id"`
-	Status       generationStatus        `json:"status"`
-	Message      string                  `json:"message,omitempty"`
-	ErrorCode    string                  `json:"error_code,omitempty"`
-	ChapterID    string                  `json:"chapter_id,omitempty"`
-	ChapterIDs   []string                `json:"chapter_ids,omitempty"`
-	Persisted    bool                    `json:"persisted,omitempty"`
-	Usage        *modeldomain.TokenUsage `json:"usage,omitempty"`
+	GenerationID string           `json:"generation_id"`
+	Status       generationStatus `json:"status"`
+	Message      string           `json:"message,omitempty"`
+	ErrorCode    string           `json:"error_code,omitempty"`
+	ChapterID    string           `json:"chapter_id,omitempty"`
+	ChapterIDs   []string         `json:"chapter_ids,omitempty"`
+	Persisted    bool             `json:"persisted,omitempty"`
+	// Text 仅用于局部改写接口：终态携带完整替换文本，便于客户端在流中断时也能兜底。
+	Text  string                  `json:"text,omitempty"`
+	Usage *modeldomain.TokenUsage `json:"usage,omitempty"`
 }
 
 func (s *Server) HandleCancelGeneration(

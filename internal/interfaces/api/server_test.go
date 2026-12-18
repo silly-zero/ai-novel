@@ -88,6 +88,15 @@ type generationTestEngine struct {
 	publish func(context.Context, *agents.GenerationState) error
 	extract func(context.Context, *agents.GenerationState) (*agents.GenerationState, error)
 	segment func(context.Context, *agents.GenerationState) (*agents.GenerationState, error)
+	revise  func(context.Context, agents.RevisionRequest, func(string) error) error
+}
+
+// RunRevision 让 fake 同时满足 revisionEngine，供局部改写用例使用。
+func (e *generationTestEngine) RunRevision(ctx context.Context, req agents.RevisionRequest, onChunk func(string) error) error {
+	if e.revise != nil {
+		return e.revise(ctx, req, onChunk)
+	}
+	return onChunk("改写结果")
 }
 
 // RunContinuousSegment 让 fake 同时满足 continuousSegmentEngine，供 generate-event 用例使用。

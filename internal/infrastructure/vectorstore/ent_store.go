@@ -3,6 +3,7 @@ package vectorstore
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/ai-novel/studio/ent"
@@ -111,6 +112,54 @@ func (s *EntVectorStore) MarkChapterStale(ctx context.Context, novelID, chapterI
 		}
 	}
 	return nil
+}
+
+// ListForeshadows 返回当前章之前写入的伏笔记忆（不按相似度过滤，按章节从旧到新）。
+// 用于把“还没回收的伏笔”确定性地注入上下文，避免只靠向量检索漏掉早期伏笔。
+func (s *EntVectorStore) ListForeshadows(
+	ctx context.Context,
+	novelID string,
+	beforeChapterIndex int,
+) ([]memory.ForeshadowEntry, error) {
+	query := s.client.MemoryEntry.Query().
+		Where(
+			memoryentry.NovelID(novelID),
+			predicate.MemoryEntry(func(selector *sql.Selector) {
+				selector.Where(sql.P(func(builder *sql.Builder) {
+					builder.WriteString(fmt.Sprintf("%s->>'type' = ", selector.C(memoryentry.FieldMetadata))).Arg("foreshadow")
+				}))
+			}),
+		).
+		Order(
+			memoryentry.ByCreatedAt(sql.OrderAsc()),
+			memoryentry.ByID(sql.OrderAsc()),
+		)
+	rows, err := query.All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query foreshadow memories: %w", err)
+	}
+	entries := make([]memory.ForeshadowEntry, 0, len(rows))
+	for _, row := range rows {
+		entry := &memory.MemoryEntry{Metadata: row.Metadata}
+		if beforeChapterIndex > 0 && !memoryEntryWithinChapterBoundary(entry, memory.SearchOptions{BeforeChapterIndex: beforeChapterIndex}) {
+			continue
+		}
+		chapterIndex := 0
+		if value, ok := memoryChapterIndex(row.Metadata["chapter_index"]); ok {
+			chapterIndex = value
+		}
+		status := memory.ForeshadowStatusOpen
+		if value, ok := row.Metadata["foreshadow_status"].(string); ok && strings.TrimSpace(value) != "" {
+			status = strings.TrimSpace(value)
+		}
+		entries = append(entries, memory.ForeshadowEntry{
+			ID:           fmt.Sprintf("%d", row.ID),
+			Content:      row.Content,
+			ChapterIndex: chapterIndex,
+			Status:       status,
+		})
+	}
+	return entries, nil
 }
 
 func (s *EntVectorStore) Search(

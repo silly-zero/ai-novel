@@ -76,13 +76,14 @@ type codexWorldView struct {
 }
 
 type codexMemoryView struct {
-	ID            string `json:"id"`
-	Content       string `json:"content"`
-	Type          string `json:"type,omitempty"`
-	ChapterIndex  int    `json:"chapter_index,omitempty"`
-	ChapterID     string `json:"chapter_id,omitempty"`
-	ChapterStatus string `json:"chapter_status,omitempty"`
-	CreatedAt     string `json:"created_at"`
+	ID               string `json:"id"`
+	Content          string `json:"content"`
+	Type             string `json:"type,omitempty"`
+	ChapterIndex     int    `json:"chapter_index,omitempty"`
+	ChapterID        string `json:"chapter_id,omitempty"`
+	ChapterStatus    string `json:"chapter_status,omitempty"`
+	ForeshadowStatus string `json:"foreshadow_status,omitempty"`
+	CreatedAt        string `json:"created_at"`
 }
 
 func codexCharacterViewFromRow(row *ent.Character) codexCharacterView {
@@ -212,6 +213,9 @@ func (s *Server) HandleGetCodex(w http.ResponseWriter, r *http.Request) {
 			}
 			if value, ok := metadata["chapter_status"].(string); ok {
 				view.ChapterStatus = value
+			}
+			if value, ok := metadata["foreshadow_status"].(string); ok {
+				view.ForeshadowStatus = value
 			}
 		}
 		memoryViews = append(memoryViews, view)
@@ -883,6 +887,88 @@ func (s *Server) applyCodexRelationshipDelete(ctx context.Context, novelID, rela
 	}
 	committed = true
 	return nil
+}
+
+type patchCodexMemoryRequest struct {
+	ForeshadowStatus *string `json:"foreshadow_status,omitempty"`
+}
+
+// HandlePatchCodexMemory 允许手动标记伏笔为“已回收”或重新打开。
+// 只支持 foreshadow 类型记忆：其它记忆没有回收状态语义。
+func (s *Server) HandlePatchCodexMemory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if s.db == nil {
+		http.Error(w, "database not configured", http.StatusInternalServerError)
+		return
+	}
+	novelID, err := parseIntParam(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	memoryID, err := parseIntParam(chi.URLParam(r, "memory_id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var req patchCodexMemoryRequest
+	if err := decodeStrictJSONObjectWithLimit(w, r, &req, []string{"foreshadow_status"}, 1<<20); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.ForeshadowStatus == nil {
+		http.Error(w, "memory patch is empty", http.StatusBadRequest)
+		return
+	}
+	status := strings.TrimSpace(*req.ForeshadowStatus)
+	if status != "open" && status != "resolved" {
+		http.Error(w, "foreshadow_status must be open or resolved", http.StatusBadRequest)
+		return
+	}
+	if !s.generationGuard.acquireMutation(novelID) {
+		http.Error(w, "该小说正在生成或修改，请稍后再编辑设定", http.StatusConflict)
+		return
+	}
+	defer s.generationGuard.releaseMutation(novelID)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	row, err := s.db.MemoryEntry.Query().Where(
+		memoryentry.ID(memoryID),
+		memoryentry.NovelID(strconv.Itoa(novelID)),
+	).Only(ctx)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			http.Error(w, "memory not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "failed to load memory", http.StatusInternalServerError)
+		return
+	}
+	if memoryType, _ := row.Metadata["type"].(string); memoryType != "foreshadow" {
+		http.Error(w, "only foreshadow memories support foreshadow_status", http.StatusBadRequest)
+		return
+	}
+	metadata := make(map[string]any, len(row.Metadata)+1)
+	for key, value := range row.Metadata {
+		metadata[key] = value
+	}
+	metadata["foreshadow_status"] = status
+	updated, err := s.db.MemoryEntry.UpdateOneID(row.ID).SetMetadata(metadata).Save(ctx)
+	if err != nil {
+		http.Error(w, "failed to update memory", http.StatusInternalServerError)
+		return
+	}
+	view := codexMemoryView{
+		ID:               strconv.Itoa(updated.ID),
+		Content:          updated.Content,
+		ForeshadowStatus: status,
+		CreatedAt:        updated.CreatedAt.Format(time.RFC3339),
+	}
+	if value, ok := updated.Metadata["type"].(string); ok {
+		view.Type = value
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"item": view})
 }
 
 func (s *Server) HandleDeleteCodexMemory(w http.ResponseWriter, r *http.Request) {

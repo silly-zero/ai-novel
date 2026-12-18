@@ -413,6 +413,15 @@ func (e *WorkflowEngine) RunContinuousSegment(ctx context.Context, state *agents
 	}
 	return writerState, &batchContentValidationError{code: blockingCode}
 }
+
+// RunRevision 流式执行章节局部改写/续写（不经过 Reviewer 闭环，直接透传 token）。
+func (e *WorkflowEngine) RunRevision(ctx context.Context, req agents.RevisionRequest, onChunk func(string) error) error {
+	if e == nil || e.writer == nil {
+		return errors.New("writer agent is not initialized")
+	}
+	return e.writer.RunRevision(ctx, req, onChunk)
+}
+
 func (e *WorkflowEngine) PrepareOutline(ctx context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
 	if e.architect == nil {
 		return nil, errors.New("architect agent is not initialized")

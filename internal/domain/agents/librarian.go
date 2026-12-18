@@ -301,10 +301,46 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 		}
 	}
 
+	// 6. 伏笔台账：确定性列出当前章之前尚未回收的伏笔，按章节从旧到新注入。
+	// 只靠向量检索容易漏掉早期埋下的伏笔；这里不依赖相似度，保证“埋了就要记得”。
+	if foreshadowStore, ok := l.vectorStore.(memory.ForeshadowStore); ok {
+		foreshadows, foreshadowErr := foreshadowStore.ListForeshadows(ctx, state.NovelID, state.ChapterIndex)
+		if foreshadowErr != nil {
+			return state, fmt.Errorf("librarian list foreshadows: %w", foreshadowErr)
+		}
+		open := make([]memory.ForeshadowEntry, 0, len(foreshadows))
+		for _, entry := range foreshadows {
+			if entry.Status == memory.ForeshadowStatusResolved {
+				continue
+			}
+			if strings.TrimSpace(entry.Content) == "" {
+				continue
+			}
+			open = append(open, entry)
+		}
+		if len(open) > maxInjectedForeshadows {
+			open = open[len(open)-maxInjectedForeshadows:]
+		}
+		if len(open) > 0 {
+			contextBuilder.WriteString("【未回收伏笔台账】\n")
+			for _, entry := range open {
+				if entry.ChapterIndex > 0 {
+					fmt.Fprintf(&contextBuilder, "- [第%d章埋设] %s\n", entry.ChapterIndex, strings.TrimSpace(entry.Content))
+				} else {
+					fmt.Fprintf(&contextBuilder, "- %s\n", strings.TrimSpace(entry.Content))
+				}
+			}
+			contextBuilder.WriteString("\n")
+		}
+	}
+
 	state.Context = contextBuilder.String()
 	state.CanonConstraints = canonConstraints
 	return state, nil
 }
+
+// maxInjectedForeshadows 是单次生成注入的未回收伏笔上限，避免长篇小说伏笔无限累积撑爆上下文。
+const maxInjectedForeshadows = 12
 
 // selectDiverseMemories 在按相似度排序的候选中优先保证每种记忆类型至少入选一条，
 // 再用剩余名额按原顺序补齐，避免同一章的多条同类事实占满上下文、挤掉伏笔或角色状态。

@@ -44,3 +44,23 @@ type VectorStore interface {
 	// Search 根据查询向量返回达到最低相关度的有序记忆
 	Search(ctx context.Context, novelID string, queryVector []float32, options SearchOptions) ([]SearchResult, error)
 }
+
+// 伏笔回收状态：存于 memoryentry.metadata.foreshadow_status，缺省视为 open。
+const (
+	ForeshadowStatusOpen     = "open"
+	ForeshadowStatusResolved = "resolved"
+)
+
+// ForeshadowEntry 是一条伏笔/悬念记忆的台账视图。
+type ForeshadowEntry struct {
+	ID           string
+	Content      string
+	ChapterIndex int
+	Status       string // open / resolved
+}
+
+// ForeshadowStore 是伏笔台账的可选存储能力：实现该接口的 VectorStore 可以按章节边界
+// 列出伏笔（不依赖向量相似度），供 Librarian 确定性注入“未回收伏笔”。
+type ForeshadowStore interface {
+	ListForeshadows(ctx context.Context, novelID string, beforeChapterIndex int) ([]ForeshadowEntry, error)
+}
