@@ -60,33 +60,21 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		return
 	}
 
-	targets := make([]*generationChapterTarget, chapterCount)
-	for index := range targets {
-		prepareCtx, prepareCancel := context.WithTimeout(generationCtx, 10*time.Second)
-		preparedTarget, prepareErr := s.chapterStore.Prepare(prepareCtx, novelID, 0, startOrder+index)
-		prepareCancel()
-		if prepareErr != nil {
-			// 连续新增章节时，后续章的前一章尚未落库（要等本批次写完才保存），
-			// Prepare 会因“缺上一章”失败。此时构造占位 target，连续性在段循环中由上一段草稿派生。
-			if index > 0 && errors.Is(prepareErr, errGenerationPreviousChapterMissing) {
-				targets[index] = &generationChapterTarget{
-					NovelID:        novelID,
-					Order:          startOrder + index,
-					NovelUpdatedAt: novelRow.UpdatedAt,
-					isNew:          true,
-				}
-				continue
-			}
-			sendGenerationError(sse, generationID, prepareErr)
-			return
-		}
-		targets[index] = preparedTarget
+	// 预先准备起始章节目标：校验 stale/顺序约束等，失败直接报错。
+	// 后续段落的章节目标按需惰性准备（前一段落库前，后一段的 Prepare 会因缺上一章而失败）。
+	prepareCtx, prepareCancel := context.WithTimeout(generationCtx, 10*time.Second)
+	firstTarget, prepareErr := s.chapterStore.Prepare(prepareCtx, novelID, 0, startOrder)
+	prepareCancel()
+	if prepareErr != nil {
+		sendGenerationError(sse, generationID, prepareErr)
+		return
 	}
 
 	streamChan := make(chan agents.GenerationStreamEvent)
-	previousContinuity := targets[0].PreviousContinuity
-	previousChapterTail := targets[0].PreviousChapterTail
+	previousContinuity := firstTarget.PreviousContinuity
+	previousChapterTail := firstTarget.PreviousChapterTail
 	chapters := make([]string, 0, chapterCount)
+	savedTargets := make([]*generationChapterTarget, 0, chapterCount)
 	// partialErr 记录批次中途失败的原因：已完成的章节仍会落库，避免整批作废。
 	var partialErr error
 	failedChapterIndex := 0
@@ -110,7 +98,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		request.EditorNotes,
 		request.ManualContext,
 		chapterCount,
-		targets[0],
+		firstTarget,
 	)
 	prepCancel()
 	if batchPrepErr != nil {
@@ -127,72 +115,57 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		batchCanon = preparedBatch.CanonConstraints
 	}
 
-	var preparedBase *agents.GenerationState
-	for index := range targets {
-		segmentState := &agents.GenerationState{
+	for index := 0; index < chapterCount && len(chapters) < chapterCount; index++ {
+		segmentOrder := startOrder + len(chapters)
+		segmentTarget := firstTarget
+		if index > 0 {
+			segmentTarget = &generationChapterTarget{
+				NovelID:        novelID,
+				Order:          segmentOrder,
+				NovelUpdatedAt: novelRow.UpdatedAt,
+				isNew:          true,
+			}
+			// 前一章尚未落库（要等本批写完才保存），Prepare 会因“缺上一章”失败；
+			// 其它错误（如 stale 校验）则终止批次。
+			prepareCtx, prepareCancel := context.WithTimeout(generationCtx, 10*time.Second)
+			preparedTarget, prepareErr := s.chapterStore.Prepare(prepareCtx, novelID, 0, segmentOrder)
+			prepareCancel()
+			if prepareErr == nil {
+				segmentTarget = preparedTarget
+			} else if !errors.Is(prepareErr, errGenerationPreviousChapterMissing) {
+				partialErr = prepareErr
+				failedChapterIndex = segmentOrder
+				break
+			}
+		}
+		prepared := &agents.GenerationState{
 			GenerationID:        generationID,
 			NovelID:             strconv.Itoa(novelID),
-			ChapterID:           strconv.Itoa(targets[index].ID),
-			ChapterIndex:        targets[index].Order,
+			ChapterID:           strconv.Itoa(segmentTarget.ID),
+			ChapterIndex:        segmentTarget.Order,
 			Idea:                idea,
 			FullOutline:         outline,
 			ExistingOutline:     outline,
 			Outline:             outline,
+			SceneCard:           batchSceneCard,
+			Context:             batchContext,
+			CanonConstraints:    batchCanon,
 			EditorNotes:         continuousSegmentNotes(request.EditorNotes, index, chapterCount),
 			ManualContext:       request.ManualContext,
 			PreviousContinuity:  previousContinuity,
 			PreviousChapterTail: previousChapterTail,
-			MainlineBeat:        agents.CurrentMainlineEventBeat(outline, targets[index].Order),
+			MainlineBeat:        agents.CurrentMainlineEventBeat(outline, segmentTarget.Order),
 			EventChapterCount:   chapterCount,
 			EventSegmentIndex:   index + 1,
-			StreamSink:          nil,
+			StreamSink: func(ctx context.Context, event agents.GenerationStreamEvent) error {
+				select {
+				case streamChan <- event:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			},
 		}
-		if preparedBase == nil {
-			preparedBase = segmentState
-			preparedBase.Outline = outline
-			preparedBase.SceneCard = batchSceneCard
-			preparedBase.Context = batchContext
-			preparedBase.CanonConstraints = batchCanon
-		} else {
-			base := *preparedBase
-			preparedBase = &base
-			preparedBase.GenerationID = generationID
-			preparedBase.NovelID = strconv.Itoa(novelID)
-			preparedBase.ChapterID = strconv.Itoa(targets[index].ID)
-			preparedBase.ChapterIndex = targets[index].Order
-			preparedBase.EditorNotes = segmentState.EditorNotes
-			preparedBase.ManualContext = request.ManualContext
-			preparedBase.PreviousContinuity = previousContinuity
-			preparedBase.PreviousChapterTail = previousChapterTail
-			preparedBase.MainlineBeat = agents.CurrentMainlineEventBeat(outline, targets[index].Order)
-			preparedBase.EventChapterCount = chapterCount
-			preparedBase.EventSegmentIndex = index + 1
-			preparedBase.SceneCard = batchSceneCard
-			preparedBase.Context = batchContext
-			preparedBase.CanonConstraints = batchCanon
-			preparedBase.Draft = ""
-			preparedBase.Critique = ""
-			preparedBase.RetryCount = 0
-			preparedBase.SaveEligible = false
-			preparedBase.IsApproved = false
-			preparedBase.Continuity = agents.ContinuityPacket{}
-			preparedBase.ContinuityExtractionFailed = false
-		}
-		prepared := preparedBase
-		prepared.GenerationID = generationID
-		prepared.StreamSink = func(ctx context.Context, event agents.GenerationStreamEvent) error {
-			select {
-			case streamChan <- event:
-				return nil
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		prepared.PreviousContinuity = previousContinuity
-		prepared.PreviousChapterTail = previousChapterTail
-		prepared.MainlineBeat = agents.CurrentMainlineEventBeat(outline, prepared.ChapterIndex)
-		prepared.EventChapterCount = chapterCount
-		prepared.EventSegmentIndex = index + 1
 		if err := sse.send("context_meta", map[string]any{
 			"chapter_index": prepared.ChapterIndex,
 			"chapter_count": chapterCount,
@@ -262,13 +235,34 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			failedChapterIndex = prepared.ChapterIndex
 			break
 		}
-		chapters = append(chapters, strings.TrimSpace(finalState.Draft))
-		if !previousContinuity.IsEmpty() && agents.HasContinuousRestartSignals(previousChapterTail, chapters[len(chapters)-1]) {
+		segmentDraft := strings.TrimSpace(finalState.Draft)
+		if !previousContinuity.IsEmpty() && agents.HasContinuousRestartSignals(previousChapterTail, segmentDraft) {
 			// 回退时间线的那一章不可用：丢弃后再结束批次，只保留此前的章节。
-			chapters = chapters[:len(chapters)-1]
 			partialErr = errors.New("continuous segment restarted an earlier timeline")
 			failedChapterIndex = prepared.ChapterIndex
 			break
+		}
+		// 续写后的段落可能超过单章上限：按自然边界拆成多章保存，而不是再重写一遍。
+		segmentPieces := []string{segmentDraft}
+		if splitCount := agents.LongDraftChapterCount(segmentDraft); splitCount >= 2 {
+			if pieces, splitErr := agents.SplitEventDraft(segmentDraft, splitCount); splitErr == nil && len(pieces) == splitCount {
+				segmentPieces = pieces
+			} else if splitErr != nil {
+				logGenerationDiagnostic(generationID, "persistence", "error", "chapter_too_long", splitErr)
+			}
+		}
+		for pieceIndex, piece := range segmentPieces {
+			target := segmentTarget
+			if pieceIndex > 0 {
+				target = &generationChapterTarget{
+					NovelID:        novelID,
+					Order:          segmentOrder + pieceIndex,
+					NovelUpdatedAt: novelRow.UpdatedAt,
+					isNew:          true,
+				}
+			}
+			savedTargets = append(savedTargets, target)
+			chapters = append(chapters, piece)
 		}
 		previousContinuity = agents.DeriveBatchContinuity(chapters[len(chapters)-1])
 		previousChapterTail = lastRunes(chapters[len(chapters)-1], maxPreviousChapterTailRunes)
@@ -287,7 +281,6 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	}
 
 	finalChapters := chapters
-	savedTargets := targets[:len(chapters)]
 	store, ok := s.chapterStore.(eventGenerationChapterStore)
 	if !ok {
 		sendGenerationError(sse, generationID, errors.New("event persistence is not configured"))

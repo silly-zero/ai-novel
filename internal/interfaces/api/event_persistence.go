@@ -14,6 +14,10 @@ import (
 	databaseinfra "github.com/ai-novel/studio/internal/infrastructure/database"
 )
 
+// maxEventBatchSaveChapters 是连续批次一次保存的章节数上限（含超长段落的自动拆章：
+// 每段最多拆成 agents.MaxSplitChapters 章，批次窗口最多 3 段）。
+const maxEventBatchSaveChapters = 3 * agents.MaxSplitChapters
+
 func (s *entGenerationChapterStore) SaveEvent(
 	ctx context.Context,
 	targets []*generationChapterTarget,
@@ -21,7 +25,8 @@ func (s *entGenerationChapterStore) SaveEvent(
 	contents []string,
 ) ([]int, error) {
 	// 允许 1 章：连续批次中途失败时只保存已完成的章节。
-	if len(targets) < 1 || len(targets) > 3 || len(contents) != len(targets) {
+	// 上限放宽到 maxEventBatchSaveChapters：单段被截断续写后会按自然边界拆成多章一并保存。
+	if len(targets) < 1 || len(targets) > maxEventBatchSaveChapters || len(contents) != len(targets) {
 		return nil, errors.New("invalid event generation batch")
 	}
 	novelID := targets[0].NovelID

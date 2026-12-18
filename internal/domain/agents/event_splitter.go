@@ -7,14 +7,18 @@ import (
 )
 
 const (
-	minEventChapterRunes    = 2500
-	targetEventChapterRunes = 3300
-	maxEventChapterRunes    = 4000
+	minEventChapterRunes  = 2500
+	maxEventChapterRunes  = 4000
+	maxEventSplitChapters = 8
 )
 
+// MaxSplitChapters 是自动拆章允许的最大章节数（每章 2500–4000 字）。
+// 导出给持久化层校验批量保存的目标数量上限。
+const MaxSplitChapters = maxEventSplitChapters
+
 func SplitEventDraft(draft string, chapterCount int) ([]string, error) {
-	if chapterCount < 2 || chapterCount > 3 {
-		return nil, fmt.Errorf("event chapter count must be between 2 and 3")
+	if chapterCount < 2 || chapterCount > maxEventSplitChapters {
+		return nil, fmt.Errorf("event chapter count must be between 2 and %d", maxEventSplitChapters)
 	}
 	text := strings.TrimSpace(draft)
 	if text == "" {
@@ -40,7 +44,11 @@ func SplitEventDraft(draft string, chapterCount int) ([]string, error) {
 		if minEnd > maxEnd {
 			return nil, fmt.Errorf("event draft cannot satisfy chapter length bounds")
 		}
-		target := start + targetEventChapterRunes
+		// 目标长度按剩余篇幅均分，避免前段吃满上限后把后段的可用窗口挤到没有自然边界。
+		target := start + (len(runes)-start)/remaining
+		if target < minEnd {
+			target = minEnd
+		}
 		if target > maxEnd {
 			target = maxEnd
 		}
@@ -80,8 +88,8 @@ func LongDraftChapterCount(draft string) int {
 	if count < 2 {
 		count = 2
 	}
-	if count > 3 {
-		count = 3
+	if count > maxEventSplitChapters {
+		count = maxEventSplitChapters
 	}
 	return count
 }

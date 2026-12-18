@@ -26,6 +26,10 @@ const (
 	GenerationStreamEventStage GenerationStreamEventType = "stage"
 )
 
+// GenerationStageContinuation 是“输出触及长度上限，正在续写剩余部分”的阶段标记。
+// 前端收到后不清空已输出正文，只更新状态提示。
+const GenerationStageContinuation = "continuation"
+
 // GenerationStreamEvent 承载一次生成请求中的有序实时输出
 type GenerationStreamEvent struct {
 	Type       GenerationStreamEventType
@@ -143,7 +147,8 @@ type GenerationState struct {
 	PreviousChapterTail        string                       // 上一章或上一段的结尾原文，仅用于本次生成提示
 	Draft                      string                       // 主笔生成的草稿
 	OutputTruncated            bool                         // 主笔输出因 max_tokens 被截断，Draft 可能不完整
-	TruncationRewrites         int                          // 截断后已触发的针对性重写次数（单章路径上限 1）
+	Continuation               bool                         // 本次 Writer 调用为续写模式：从 Draft 截断处继续写，而不是重写
+	Continuations              int                          // 截断后已触发的续写次数（上限内避免无限续写）
 	Critique                   string                       // 审查员的修改意见
 	Continuity                 ContinuityPacket             // 当前草稿对应的结构化接力状态
 	ContinuityExtractionFailed bool                         `json:"-"` // 本次接力提取失败，允许保存正文但不提供接力包

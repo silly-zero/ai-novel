@@ -192,9 +192,9 @@ func TestRunContinuousSegmentReportsContentTooShortAfterRetry(t *testing.T) {
 	}
 }
 
-func TestRunContinuousSegmentRetriesTruncatedOutput(t *testing.T) {
+func TestRunContinuousSegmentContinuesTruncatedOutput(t *testing.T) {
 	llm := &workflowLLMFake{
-		drafts:         []string{strings.Repeat("文", 3000), strings.Repeat("文", 2600)},
+		drafts:         []string{strings.Repeat("文", 3000), strings.Repeat("甲", 2600)},
 		truncatedCalls: map[int]bool{1: true},
 	}
 	engine := newReviewerLoopEngine(t, llm)
@@ -207,11 +207,15 @@ func TestRunContinuousSegmentRetriesTruncatedOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunContinuousSegment returned error: %v", err)
 	}
-	if finalState == nil || len([]rune(finalState.Draft)) != 2600 {
-		t.Fatalf("final state = %#v, want rewritten draft", finalState)
+	// 截断后保留已写正文，把续写内容追加在后面，而不是整段重写。
+	if finalState == nil || len([]rune(finalState.Draft)) != 5600 {
+		t.Fatalf("final draft runes = %d, want 5600 (3000 kept + 2600 continued)", len([]rune(finalState.Draft)))
+	}
+	if !strings.HasPrefix(finalState.Draft, strings.Repeat("文", 3000)) {
+		t.Fatal("continued draft lost the already-written prefix")
 	}
 	if llm.streamCalls != 2 {
-		t.Fatalf("streamCalls = %d, want one rewrite after truncation", llm.streamCalls)
+		t.Fatalf("streamCalls = %d, want one continuation after truncation", llm.streamCalls)
 	}
 }
 
@@ -231,8 +235,9 @@ func TestRunContinuousSegmentFailsWhenTruncatedDraftUnusable(t *testing.T) {
 	if err == nil || !errors.As(err, &coder) || coder.SafeDiagnosticCode() != "content_too_short" {
 		t.Fatalf("error = %#v, want content_too_short diagnostic code", err)
 	}
-	if llm.streamCalls != 2 {
-		t.Fatalf("streamCalls = %d, want exactly one rewrite attempt", llm.streamCalls)
+	// 初次生成 + 两次续写（上限）+ 一次补写重写。
+	if llm.streamCalls != 4 {
+		t.Fatalf("streamCalls = %d, want 4 (initial + 2 continuations + 1 rewrite)", llm.streamCalls)
 	}
 }
 
@@ -252,9 +257,9 @@ func TestRunChapterGenerationSoftApprovesReviewerProtocolFailure(t *testing.T) {
 	}
 }
 
-func TestRunChapterGenerationRewritesTruncatedDraftBeforeReview(t *testing.T) {
+func TestRunChapterGenerationContinuesTruncatedDraftBeforeReview(t *testing.T) {
 	llm := &workflowLLMFake{
-		drafts:         []string{strings.Repeat("文", 3000), strings.Repeat("文", 2600)},
+		drafts:         []string{strings.Repeat("文", 3000), strings.Repeat("甲", 2600)},
 		truncatedCalls: map[int]bool{1: true},
 		passOn:         1,
 	}
@@ -269,24 +274,28 @@ func TestRunChapterGenerationRewritesTruncatedDraftBeforeReview(t *testing.T) {
 		t.Fatalf("RunChapterGeneration returned error: %v", err)
 	}
 	if finalState == nil || !finalState.IsApproved {
-		t.Fatalf("final state = %#v, want approved after truncation rewrite", finalState)
+		t.Fatalf("final state = %#v, want approved after truncation continuation", finalState)
+	}
+	// 截断后保留已写正文并续写，最终草稿是两段拼接（超长由保存阶段自动拆章）。
+	if len([]rune(finalState.Draft)) != 5600 {
+		t.Fatalf("draft runes = %d, want 5600 (3000 kept + 2600 continued)", len([]rune(finalState.Draft)))
 	}
 	if llm.streamCalls != 2 {
-		t.Fatalf("streamCalls = %d, want exactly one truncation rewrite", llm.streamCalls)
+		t.Fatalf("streamCalls = %d, want exactly one truncation continuation", llm.streamCalls)
 	}
-	// 截断重写走的是 writer 分支，不占用 Reviewer 的 3 次重试预算。
+	// 截断续写走的是 writer 分支，不占用 Reviewer 的 3 次重试预算。
 	if finalState.RetryCount != 0 {
-		t.Fatalf("RetryCount = %d, want 0 (truncation rewrite is separate)", finalState.RetryCount)
+		t.Fatalf("RetryCount = %d, want 0 (truncation continuation is separate)", finalState.RetryCount)
 	}
 	if llm.reviewCalls != 1 {
-		t.Fatalf("reviewCalls = %d, want 1 (review after rewrite)", llm.reviewCalls)
+		t.Fatalf("reviewCalls = %d, want 1 (review after continuation)", llm.reviewCalls)
 	}
 }
 
-func TestRunChapterGenerationReviewerRunsOnceAfterRepeatedTruncation(t *testing.T) {
+func TestRunChapterGenerationReviewerRunsAfterContinuationLimit(t *testing.T) {
 	llm := &workflowLLMFake{
-		drafts:         []string{strings.Repeat("文", 3000), strings.Repeat("文", 2600)},
-		truncatedCalls: map[int]bool{1: true, 2: true},
+		drafts:         []string{strings.Repeat("文", 3000)},
+		truncatedCalls: map[int]bool{1: true, 2: true, 3: true},
 		passOn:         1,
 	}
 	engine := newReviewerLoopEngine(t, llm)
@@ -298,9 +307,9 @@ func TestRunChapterGenerationReviewerRunsOnceAfterRepeatedTruncation(t *testing.
 	if _, err := engine.RunChapterGeneration(context.Background(), state); err != nil {
 		t.Fatalf("RunChapterGeneration returned error: %v", err)
 	}
-	// 截断重写最多一次；第二次仍截断也交给 Reviewer，不再无限重写。
-	if llm.streamCalls != 2 {
-		t.Fatalf("streamCalls = %d, want at most one truncation rewrite", llm.streamCalls)
+	// 续写最多 maxTruncationContinuations 次；达到上限后仍截断也交给 Reviewer，不再无限续写。
+	if llm.streamCalls != 1+maxTruncationContinuations {
+		t.Fatalf("streamCalls = %d, want %d (initial + continuation limit)", llm.streamCalls, 1+maxTruncationContinuations)
 	}
 }
 

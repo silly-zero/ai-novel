@@ -132,6 +132,47 @@ func TestHandleGenerateEventPersistsWholeBatch(t *testing.T) {
 	}
 }
 
+// longSplitDraft 构造一篇会被自动拆成 2 章的连续正文（含自然句读边界）。
+func longSplitDraft(prefix string) string {
+	var builder strings.Builder
+	builder.WriteString(prefix + "。\n\n")
+	sentence := "这是一段正文内容用来测试拆章逻辑是否正常工作并且分布在自然句读处。"
+	for len([]rune(builder.String())) < 6000 {
+		builder.WriteString(sentence)
+		builder.WriteString("。\n\n")
+	}
+	return builder.String()
+}
+
+func TestHandleGenerateEventSplitsOversizedSegmentIntoChapters(t *testing.T) {
+	client, ctx := openEventTestClient(t)
+	novelRow := createEventTestNovel(t, ctx, client)
+
+	engine := &generationTestEngine{
+		segment: func(_ context.Context, state *agents.GenerationState) (*agents.GenerationState, error) {
+			// 单段被截断续写后超过单章上限：应拆成多章保存，而不是失败或重写。
+			state.Draft = longSplitDraft(segmentContent(state.EventSegmentIndex))
+			return state, nil
+		},
+	}
+	server := newServer(engine, client)
+
+	recorder := newFlushRecorder()
+	server.HandleGenerateEvent(recorder, eventRequest(ctx), eventGenerateRequest(novelRow.ID, 1, 2))
+
+	body := recorder.Body.String()
+	if !strings.Contains(body, `"status":"success"`) || !strings.Contains(body, `"persisted":true`) {
+		t.Fatalf("oversized segment should still succeed: %s", body)
+	}
+	if got := chapterCountInDB(t, ctx, client, novelRow.ID); got != 2 {
+		t.Fatalf("persisted chapters = %d, want 2 (first segment split into 2)", got)
+	}
+	// 第一段拆成 2 章后已达到批次窗口，不应再为第二段调用模型。
+	if calls := strings.Count(body, "event: context_meta"); calls != 1 {
+		t.Fatalf("context_meta count = %d, want 1 (batch window satisfied by split)", calls)
+	}
+}
+
 func TestHandleGenerateEventKeepsCompletedChaptersOnPartialFailure(t *testing.T) {
 	client, ctx := openEventTestClient(t)
 	novelRow := createEventTestNovel(t, ctx, client)

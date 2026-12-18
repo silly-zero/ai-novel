@@ -39,14 +39,20 @@ func (w *WriterAgent) Run(ctx context.Context, state *GenerationState) (*Generat
 	if canon := canonConstraintsPrompt(state.CanonConstraints); canon != "" {
 		userPrompt += "\n\n" + canon
 	}
-	if state.Critique != "" {
+	if state.Continuation {
+		// 续写模式：把已写好的正文作为开头，只要求接着往下写，不重复已有内容。
+		userPrompt += fmt.Sprintf("\n\n【已写正文（续写起点）】\n%s\n\n请从上述正文的最后一个字之后直接继续往下写：不要重复、改写或重新概括已写内容，不要输出任何分隔标记，接着把当前场景推进到自然收束：", state.Draft)
+	} else if state.Critique != "" {
 		userPrompt += fmt.Sprintf("\n\n【前一版草稿】\n%s\n\n【审查员的修改意见】\n%s\n\n请根据以上意见，重新撰写本章正文：", state.Draft, state.Critique)
 	} else {
 		userPrompt += "\n\n请开始撰写本章正文："
 	}
 
-	// 3. 调用大模型进行流式文本生成
+	// 3. 调用大模型进行流式文本生成；续写模式下已写正文保留在 fullDraft 中，新 token 追加在后面。
 	var fullDraft strings.Builder
+	if state.Continuation {
+		fullDraft.WriteString(state.Draft)
+	}
 	err := w.llm.StreamGenerate(ctx, systemPrompt, userPrompt, func(content string) error {
 		fullDraft.WriteString(content)
 
@@ -61,11 +67,12 @@ func (w *WriterAgent) Run(ctx context.Context, state *GenerationState) (*Generat
 		return nil
 	})
 	if err != nil {
-		// 截断不算致命错误：保留已流出的部分草稿并打标，交给上层决定重写还是保存；
+		// 截断不算致命错误：保留已流出的部分草稿并打标，交给上层决定续写还是保存；
 		// 其它失败保持原草稿不变。
 		if errors.Is(err, ErrModelOutputTruncated) {
 			state.Draft = fullDraft.String()
 			state.OutputTruncated = true
+			state.Continuation = false
 			state.Critique = ""
 			return state, nil
 		}
@@ -81,6 +88,7 @@ func (w *WriterAgent) Run(ctx context.Context, state *GenerationState) (*Generat
 	// 4. 更新状态机中的 Draft 字段
 	state.Draft = fullDraft.String()
 	state.OutputTruncated = false
+	state.Continuation = false
 	state.ContractAssessment = ChapterContractAssessment{}
 	state.ContinuityAssessment = ContinuityAssessment{}
 	state.CanonAssessment = nil

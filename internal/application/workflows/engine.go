@@ -25,6 +25,9 @@ const (
 
 var ErrReviewRetryLimit = errors.New("review retry limit reached")
 
+// maxTruncationContinuations 限制单章/单段因长度上限触发的续写次数，避免无限续写。
+const maxTruncationContinuations = 2
+
 // batchContentValidationError 携带连续批次草稿的具体校验问题码，
 // 供诊断日志直接输出 issue_code，而不是笼统的 generation_failed。
 type batchContentValidationError struct {
@@ -179,24 +182,22 @@ func NewWorkflowEngine(
 	_ = g.AddEdge("director", "librarian")
 	_ = g.AddEdge("librarian", "writer")
 
-	// writer 之后先处理“输出被截断”：直接带针对性意见重写一次，
-	// 而不是让 Reviewer 按字数不足反复打回，白白多跑几轮模型调用。
+	// writer 之后先处理“输出被截断”：保留已写好的正文，从截断处续写，
+	// 而不是整章重写，避免浪费已生成内容并再次触发同样的长度上限。
 	_ = g.AddBranch("writer", compose.NewGraphBranch(func(ctx context.Context, state *agents.GenerationState) (string, error) {
-		if !state.OutputTruncated || state.TruncationRewrites >= 1 {
+		if !state.OutputTruncated || state.Continuations >= maxTruncationContinuations {
 			return "reviewer", nil
 		}
-		state.TruncationRewrites++
-		state.Critique = fmt.Sprintf(
-			"上一版正文在约 %d 字处触及输出长度上限被截断，结尾不完整。请重新撰写完整本章：保留已发生的情节与人物状态，压缩冗余描写和重复叙述，确保在长度上限内写到自然收束，不要把场景停在半句话。",
-			len([]rune(strings.TrimSpace(state.Draft))),
-		)
+		state.Continuations++
+		state.Continuation = true
 		if state.StreamSink != nil {
+			// 续写不发送 retry 事件：retry 会让前端清空已流出的正文，
+			// 而续写模式正是要保留已写内容、只在后面追加。
 			if err := state.StreamSink(ctx, agents.GenerationStreamEvent{
-				Type:       agents.GenerationStreamEventRetry,
-				RetryCount: state.TruncationRewrites,
-				Critique:   "上一版正文触及长度上限被截断，正在重写本章",
+				Type:  agents.GenerationStreamEventStage,
+				Stage: agents.GenerationStageContinuation,
 			}); err != nil {
-				return "", fmt.Errorf("deliver truncation rewrite: %w", err)
+				return "", fmt.Errorf("deliver truncation continuation: %w", err)
 			}
 		}
 		return "writer", nil
@@ -329,51 +330,65 @@ func (e *WorkflowEngine) RunContinuousSegment(ctx context.Context, state *agents
 		return writerState, errors.New("continuous segment draft is empty")
 	}
 	truncated := writerState.OutputTruncated
+	// 被长度上限截断：保留已写正文，从截断处续写（而不是重写整段）。
+	// 续写后的内容会超长，持久化阶段会按自然边界自动拆成多章。
+	for truncated && writerState.Continuations < maxTruncationContinuations {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return writerState, ctxErr
+		}
+		writerState.Continuations++
+		writerState.Continuation = true
+		if writerState.StreamSink != nil {
+			if err := writerState.StreamSink(ctx, agents.GenerationStreamEvent{
+				Type:  agents.GenerationStreamEventStage,
+				Stage: agents.GenerationStageContinuation,
+			}); err != nil {
+				return writerState, err
+			}
+		}
+		continued, continueErr := runWorkflowStage(ctx, writerState, WorkflowStageWriter, e.writer.Run)
+		if continueErr != nil {
+			return nil, fmt.Errorf("continuous segment generation failed: %w", continueErr)
+		}
+		if continued == nil || strings.TrimSpace(continued.Draft) == "" {
+			break
+		}
+		writerState = continued
+		truncated = writerState.OutputTruncated
+	}
 
 	issues := agents.ValidateGeneratedContentForBatch(writerState.Draft)
-	if len(issues) == 0 && !truncated {
+	if len(issues) == 0 {
+		// 没有阻断问题：即使续写次数用尽仍被截断，也保留已写内容（超长会在持久化阶段自动拆章）。
 		return writerState, nil
 	}
-	blockingCode := ""
-	if len(issues) > 0 {
-		code, retryable := batchRetryableContentIssues(issues)
-		if !retryable {
-			// 安全问题（标签泄漏、重复段落等）不重试，直接失败。
-			return writerState, &batchContentValidationError{code: code}
-		}
-		blockingCode = code
+	code, retryable := batchRetryableContentIssues(issues)
+	if !retryable {
+		// 安全问题（标签泄漏、重复段落等）不重试，直接失败。
+		return writerState, &batchContentValidationError{code: code}
 	}
+	blockingCode := code
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return writerState, ctxErr
 	}
 
-	// 截断或仅字数不足时自动重写一次：避免整批因一段被截断而作废。
+	// 仅字数不足（非截断）时自动重写一次：避免整批因一段过短而作废。
 	if writerState.StreamSink != nil {
-		critique := "上一版草稿疑似被截断，正在重写完整段落"
-		if truncated {
-			critique = "上一版正文触及长度上限被截断，正在重写本章"
-		}
 		if err := writerState.StreamSink(ctx, agents.GenerationStreamEvent{
 			Type:       agents.GenerationStreamEventRetry,
 			RetryCount: 1,
-			Critique:   critique,
+			Critique:   "上一版草稿疑似被截断，正在重写完整段落",
 		}); err != nil {
 			return writerState, err
 		}
 	}
 	retryState := *writerState
 	retryState.OutputTruncated = false
-	if truncated {
-		retryState.Critique = fmt.Sprintf(
-			"上一版正文已写约 %d 字，在达到长度上限时被截断，结尾不完整。请重新撰写完整本章：保留已经发生的情节与人物状态，压缩冗余描写，确保在字数上限内写到自然收束，不要把场景停在半句话。",
-			len([]rune(strings.TrimSpace(writerState.Draft))),
-		)
-	} else {
-		retryState.Critique = fmt.Sprintf(
-			"上一版草稿只有约 %d 字，疑似在生成中途被截断。请重新撰写完整本章正文：保持已写情节走向，确保场景完整、推进充分，并写到自然段落结尾。",
-			len([]rune(strings.TrimSpace(writerState.Draft))),
-		)
-	}
+	retryState.Continuation = false
+	retryState.Critique = fmt.Sprintf(
+		"上一版草稿只有约 %d 字，疑似在生成中途被截断。请重新撰写完整本章正文：保持已写情节走向，确保场景完整、推进充分，并写到自然段落结尾。",
+		len([]rune(strings.TrimSpace(writerState.Draft))),
+	)
 	retriedState, retryErr := runWorkflowStage(ctx, &retryState, WorkflowStageWriter, e.writer.Run)
 	if retryErr != nil {
 		return nil, fmt.Errorf("continuous segment generation failed: %w", retryErr)

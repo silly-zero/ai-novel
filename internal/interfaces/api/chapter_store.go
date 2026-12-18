@@ -1338,8 +1338,8 @@ func buildSplitTargets(base *generationChapterTarget, count int) ([]*generationC
 	if base == nil {
 		return nil, errors.New("split target base is nil")
 	}
-	if count < 2 || count > 3 {
-		return nil, fmt.Errorf("split chapter count must be between 2 and 3")
+	if count < 2 || count > agents.MaxSplitChapters {
+		return nil, fmt.Errorf("split chapter count must be between 2 and %d", agents.MaxSplitChapters)
 	}
 	targets := make([]*generationChapterTarget, 0, count)
 	targets = append(targets, base)
