@@ -16,6 +16,7 @@ import (
 	"github.com/ai-novel/studio/ent/chapterderivedtask"
 	"github.com/ai-novel/studio/ent/character"
 	"github.com/ai-novel/studio/ent/characterstateversion"
+	"github.com/ai-novel/studio/ent/generationrecord"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
 	"github.com/ai-novel/studio/ent/outlinephase"
@@ -87,6 +88,7 @@ func checkColumn(t, c string) error {
 			chapterderivedtask.Table:       chapterderivedtask.ValidColumn,
 			character.Table:                character.ValidColumn,
 			characterstateversion.Table:    characterstateversion.ValidColumn,
+			generationrecord.Table:         generationrecord.ValidColumn,
 			memoryentry.Table:              memoryentry.ValidColumn,
 			novel.Table:                    novel.ValidColumn,
 			outlinephase.Table:             outlinephase.ValidColumn,

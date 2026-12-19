@@ -201,6 +201,84 @@ func nonZeroIntPointer(value int) *int {
 	return &value
 }
 
+// HandleDeleteOutlinePhase 删除一个阶段并回写 novel.outline。
+// 只允许删除非冻结阶段；删除后其余阶段序号保持原样（不重排），由用户按需修改。
+func (s *Server) HandleDeleteOutlinePhase(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if s.db == nil {
+		http.Error(w, "database not configured", http.StatusInternalServerError)
+		return
+	}
+	novelID, err := parseIntParam(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	phaseKey := strings.TrimSpace(chi.URLParam(r, "phase_id"))
+	if phaseKey == "" || len([]rune(phaseKey)) > 100 {
+		http.Error(w, "invalid phase id", http.StatusBadRequest)
+		return
+	}
+	if !s.generationGuard.acquireMutation(novelID) {
+		http.Error(w, "该小说正在生成或修改，请稍后再删除阶段", http.StatusConflict)
+		return
+	}
+	defer s.generationGuard.releaseMutation(novelID)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := s.db.Tx(ctx)
+	if err != nil {
+		http.Error(w, "failed to delete outline phase", http.StatusInternalServerError)
+		return
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	txClient := tx.Client()
+	if err := lockGenerationNovel(ctx, txClient, novelID); err != nil {
+		if ent.IsNotFound(err) {
+			http.Error(w, "novel not found", http.StatusNotFound)
+		} else {
+			http.Error(w, "failed to lock novel", http.StatusInternalServerError)
+		}
+		return
+	}
+	row, err := txClient.OutlinePhase.Query().Where(
+		outlinephase.PhaseKeyEQ(phaseKey),
+		outlinephase.HasNovelWith(novel.ID(novelID)),
+	).Only(ctx)
+	if ent.IsNotFound(err) {
+		http.Error(w, "outline phase not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "failed to load outline phase", http.StatusInternalServerError)
+		return
+	}
+	if row.Status == "frozen" {
+		http.Error(w, "frozen outline phase cannot be deleted", http.StatusConflict)
+		return
+	}
+	if err := txClient.OutlinePhase.DeleteOneID(row.ID).Exec(ctx); err != nil {
+		http.Error(w, "failed to delete outline phase", http.StatusInternalServerError)
+		return
+	}
+	renderedOutline, err := syncNovelOutlineFromPhases(ctx, txClient, novelID)
+	if err != nil {
+		http.Error(w, "failed to sync novel outline", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "failed to commit outline phase delete", http.StatusInternalServerError)
+		return
+	}
+	committed = true
+	_ = json.NewEncoder(w).Encode(map[string]any{"outline": renderedOutline})
+}
+
 func (s *Server) HandleGetOutline(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if s.db == nil {

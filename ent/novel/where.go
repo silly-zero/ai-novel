@@ -75,6 +75,26 @@ func Outline(v string) predicate.Novel {
 	return predicate.Novel(sql.FieldEQ(FieldOutline, v))
 }
 
+// StylePrompt applies equality check predicate on the "style_prompt" field. It's identical to StylePromptEQ.
+func StylePrompt(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldEQ(FieldStylePrompt, v))
+}
+
+// TotalPromptTokens applies equality check predicate on the "total_prompt_tokens" field. It's identical to TotalPromptTokensEQ.
+func TotalPromptTokens(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldEQ(FieldTotalPromptTokens, v))
+}
+
+// TotalCompletionTokens applies equality check predicate on the "total_completion_tokens" field. It's identical to TotalCompletionTokensEQ.
+func TotalCompletionTokens(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldEQ(FieldTotalCompletionTokens, v))
+}
+
+// TotalTokens applies equality check predicate on the "total_tokens" field. It's identical to TotalTokensEQ.
+func TotalTokens(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldEQ(FieldTotalTokens, v))
+}
+
 // Status applies equality check predicate on the "status" field. It's identical to StatusEQ.
 func Status(v string) predicate.Novel {
 	return predicate.Novel(sql.FieldEQ(FieldStatus, v))
@@ -378,6 +398,201 @@ func OutlineEqualFold(v string) predicate.Novel {
 // OutlineContainsFold applies the ContainsFold predicate on the "outline" field.
 func OutlineContainsFold(v string) predicate.Novel {
 	return predicate.Novel(sql.FieldContainsFold(FieldOutline, v))
+}
+
+// StylePromptEQ applies the EQ predicate on the "style_prompt" field.
+func StylePromptEQ(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldEQ(FieldStylePrompt, v))
+}
+
+// StylePromptNEQ applies the NEQ predicate on the "style_prompt" field.
+func StylePromptNEQ(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldNEQ(FieldStylePrompt, v))
+}
+
+// StylePromptIn applies the In predicate on the "style_prompt" field.
+func StylePromptIn(vs ...string) predicate.Novel {
+	return predicate.Novel(sql.FieldIn(FieldStylePrompt, vs...))
+}
+
+// StylePromptNotIn applies the NotIn predicate on the "style_prompt" field.
+func StylePromptNotIn(vs ...string) predicate.Novel {
+	return predicate.Novel(sql.FieldNotIn(FieldStylePrompt, vs...))
+}
+
+// StylePromptGT applies the GT predicate on the "style_prompt" field.
+func StylePromptGT(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldGT(FieldStylePrompt, v))
+}
+
+// StylePromptGTE applies the GTE predicate on the "style_prompt" field.
+func StylePromptGTE(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldGTE(FieldStylePrompt, v))
+}
+
+// StylePromptLT applies the LT predicate on the "style_prompt" field.
+func StylePromptLT(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldLT(FieldStylePrompt, v))
+}
+
+// StylePromptLTE applies the LTE predicate on the "style_prompt" field.
+func StylePromptLTE(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldLTE(FieldStylePrompt, v))
+}
+
+// StylePromptContains applies the Contains predicate on the "style_prompt" field.
+func StylePromptContains(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldContains(FieldStylePrompt, v))
+}
+
+// StylePromptHasPrefix applies the HasPrefix predicate on the "style_prompt" field.
+func StylePromptHasPrefix(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldHasPrefix(FieldStylePrompt, v))
+}
+
+// StylePromptHasSuffix applies the HasSuffix predicate on the "style_prompt" field.
+func StylePromptHasSuffix(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldHasSuffix(FieldStylePrompt, v))
+}
+
+// StylePromptIsNil applies the IsNil predicate on the "style_prompt" field.
+func StylePromptIsNil() predicate.Novel {
+	return predicate.Novel(sql.FieldIsNull(FieldStylePrompt))
+}
+
+// StylePromptNotNil applies the NotNil predicate on the "style_prompt" field.
+func StylePromptNotNil() predicate.Novel {
+	return predicate.Novel(sql.FieldNotNull(FieldStylePrompt))
+}
+
+// StylePromptEqualFold applies the EqualFold predicate on the "style_prompt" field.
+func StylePromptEqualFold(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldEqualFold(FieldStylePrompt, v))
+}
+
+// StylePromptContainsFold applies the ContainsFold predicate on the "style_prompt" field.
+func StylePromptContainsFold(v string) predicate.Novel {
+	return predicate.Novel(sql.FieldContainsFold(FieldStylePrompt, v))
+}
+
+// TotalPromptTokensEQ applies the EQ predicate on the "total_prompt_tokens" field.
+func TotalPromptTokensEQ(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldEQ(FieldTotalPromptTokens, v))
+}
+
+// TotalPromptTokensNEQ applies the NEQ predicate on the "total_prompt_tokens" field.
+func TotalPromptTokensNEQ(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldNEQ(FieldTotalPromptTokens, v))
+}
+
+// TotalPromptTokensIn applies the In predicate on the "total_prompt_tokens" field.
+func TotalPromptTokensIn(vs ...int) predicate.Novel {
+	return predicate.Novel(sql.FieldIn(FieldTotalPromptTokens, vs...))
+}
+
+// TotalPromptTokensNotIn applies the NotIn predicate on the "total_prompt_tokens" field.
+func TotalPromptTokensNotIn(vs ...int) predicate.Novel {
+	return predicate.Novel(sql.FieldNotIn(FieldTotalPromptTokens, vs...))
+}
+
+// TotalPromptTokensGT applies the GT predicate on the "total_prompt_tokens" field.
+func TotalPromptTokensGT(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldGT(FieldTotalPromptTokens, v))
+}
+
+// TotalPromptTokensGTE applies the GTE predicate on the "total_prompt_tokens" field.
+func TotalPromptTokensGTE(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldGTE(FieldTotalPromptTokens, v))
+}
+
+// TotalPromptTokensLT applies the LT predicate on the "total_prompt_tokens" field.
+func TotalPromptTokensLT(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldLT(FieldTotalPromptTokens, v))
+}
+
+// TotalPromptTokensLTE applies the LTE predicate on the "total_prompt_tokens" field.
+func TotalPromptTokensLTE(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldLTE(FieldTotalPromptTokens, v))
+}
+
+// TotalCompletionTokensEQ applies the EQ predicate on the "total_completion_tokens" field.
+func TotalCompletionTokensEQ(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldEQ(FieldTotalCompletionTokens, v))
+}
+
+// TotalCompletionTokensNEQ applies the NEQ predicate on the "total_completion_tokens" field.
+func TotalCompletionTokensNEQ(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldNEQ(FieldTotalCompletionTokens, v))
+}
+
+// TotalCompletionTokensIn applies the In predicate on the "total_completion_tokens" field.
+func TotalCompletionTokensIn(vs ...int) predicate.Novel {
+	return predicate.Novel(sql.FieldIn(FieldTotalCompletionTokens, vs...))
+}
+
+// TotalCompletionTokensNotIn applies the NotIn predicate on the "total_completion_tokens" field.
+func TotalCompletionTokensNotIn(vs ...int) predicate.Novel {
+	return predicate.Novel(sql.FieldNotIn(FieldTotalCompletionTokens, vs...))
+}
+
+// TotalCompletionTokensGT applies the GT predicate on the "total_completion_tokens" field.
+func TotalCompletionTokensGT(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldGT(FieldTotalCompletionTokens, v))
+}
+
+// TotalCompletionTokensGTE applies the GTE predicate on the "total_completion_tokens" field.
+func TotalCompletionTokensGTE(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldGTE(FieldTotalCompletionTokens, v))
+}
+
+// TotalCompletionTokensLT applies the LT predicate on the "total_completion_tokens" field.
+func TotalCompletionTokensLT(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldLT(FieldTotalCompletionTokens, v))
+}
+
+// TotalCompletionTokensLTE applies the LTE predicate on the "total_completion_tokens" field.
+func TotalCompletionTokensLTE(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldLTE(FieldTotalCompletionTokens, v))
+}
+
+// TotalTokensEQ applies the EQ predicate on the "total_tokens" field.
+func TotalTokensEQ(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldEQ(FieldTotalTokens, v))
+}
+
+// TotalTokensNEQ applies the NEQ predicate on the "total_tokens" field.
+func TotalTokensNEQ(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldNEQ(FieldTotalTokens, v))
+}
+
+// TotalTokensIn applies the In predicate on the "total_tokens" field.
+func TotalTokensIn(vs ...int) predicate.Novel {
+	return predicate.Novel(sql.FieldIn(FieldTotalTokens, vs...))
+}
+
+// TotalTokensNotIn applies the NotIn predicate on the "total_tokens" field.
+func TotalTokensNotIn(vs ...int) predicate.Novel {
+	return predicate.Novel(sql.FieldNotIn(FieldTotalTokens, vs...))
+}
+
+// TotalTokensGT applies the GT predicate on the "total_tokens" field.
+func TotalTokensGT(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldGT(FieldTotalTokens, v))
+}
+
+// TotalTokensGTE applies the GTE predicate on the "total_tokens" field.
+func TotalTokensGTE(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldGTE(FieldTotalTokens, v))
+}
+
+// TotalTokensLT applies the LT predicate on the "total_tokens" field.
+func TotalTokensLT(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldLT(FieldTotalTokens, v))
+}
+
+// TotalTokensLTE applies the LTE predicate on the "total_tokens" field.
+func TotalTokensLTE(v int) predicate.Novel {
+	return predicate.Novel(sql.FieldLTE(FieldTotalTokens, v))
 }
 
 // StatusEQ applies the EQ predicate on the "status" field.

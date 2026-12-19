@@ -39,11 +39,18 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	usageRecorder := session.usage
 	sse := session.sse
 	cancel := session.cancelGeneration
+	// sendTerminal 统一记录本次批次的 token 用量后再发送终态。
+	sendTerminal := func(result generationResult) error {
+		s.recordNovelUsage(s.lifecycleCtx, novelID, result.Usage)
+		s.recordGenerationHistory(s.lifecycleCtx, novelID, "event", result)
+		return sse.terminal(result)
+	}
 
 	loadCtx, loadCancel := context.WithTimeout(generationCtx, 5*time.Second)
 	novelRow, err := s.db.Novel.Get(loadCtx, novelID)
 	loadCancel()
 	if err != nil {
+		s.recordNovelUsage(s.lifecycleCtx, novelID, usageSnapshot(usageRecorder))
 		sendGenerationError(sse, generationID, err)
 		return
 	}
@@ -56,9 +63,12 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		idea = strings.TrimSpace(novelRow.Idea)
 	}
 	if outline == "" && idea == "" {
+		s.recordNovelUsage(s.lifecycleCtx, novelID, usageSnapshot(usageRecorder))
 		sendGenerationError(sse, generationID, errors.New("missing outline and idea"))
 		return
 	}
+	// 小说级文风设定拼进作者指令，整批每段都会带上。
+	request.EditorNotes = mergeNovelStylePrompt(novelRow.StylePrompt, request.EditorNotes)
 
 	// 预先准备起始章节目标：校验 stale/顺序约束等，失败直接报错。
 	// 后续段落的章节目标按需惰性准备（前一段落库前，后一段的 Prepare 会因缺上一章而失败）。
@@ -66,6 +76,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	firstTarget, prepareErr := s.chapterStore.Prepare(prepareCtx, novelID, 0, startOrder)
 	prepareCancel()
 	if prepareErr != nil {
+		s.recordNovelUsage(s.lifecycleCtx, novelID, usageSnapshot(usageRecorder))
 		sendGenerationError(sse, generationID, prepareErr)
 		return
 	}
@@ -270,7 +281,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 
 	// 批次中途失败时，若已有完成章节则只保存这些章节，并以部分成功的终态告知前端。
 	if partialErr != nil && len(chapters) == 0 {
-		_ = sse.terminal(generationResult{
+		_ = sendTerminal(generationResult{
 			GenerationID: generationID,
 			Status:       generationStatusError,
 			Message:      fmt.Sprintf("第 %d 章生成失败，请重试", failedChapterIndex),
@@ -283,6 +294,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	finalChapters := chapters
 	store, ok := s.chapterStore.(eventGenerationChapterStore)
 	if !ok {
+		s.recordNovelUsage(s.lifecycleCtx, novelID, usageSnapshot(usageRecorder))
 		sendGenerationError(sse, generationID, errors.New("event persistence is not configured"))
 		return
 	}
@@ -296,7 +308,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	saveCancel()
 	if saveErr != nil {
 		if partialErr != nil {
-			_ = sse.terminal(generationResult{
+			_ = sendTerminal(generationResult{
 				GenerationID: generationID,
 				Status:       generationStatusError,
 				Message:      fmt.Sprintf("第 %d 章生成失败，已完成章节也未能保存", failedChapterIndex),
@@ -305,6 +317,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			})
 			return
 		}
+		s.recordNovelUsage(s.lifecycleCtx, novelID, usageSnapshot(usageRecorder))
 		sendGenerationError(sse, generationID, saveErr)
 		return
 	}
@@ -339,7 +352,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	}
 	if partialErr != nil {
 		// 已保存部分章节，但批次未完成：用 error 终态 + chapter_ids 让前端保留正文并提示续写。
-		if err := sse.terminal(generationResult{
+		if err := sendTerminal(generationResult{
 			GenerationID: generationID,
 			Status:       generationStatusError,
 			Message:      fmt.Sprintf("第 %d 章生成失败，已保存前 %d 章；可重试继续后续章节", failedChapterIndex, len(ids)),
@@ -353,7 +366,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		}
 		return
 	}
-	if err := sse.terminal(generationResult{
+	if err := sendTerminal(generationResult{
 		GenerationID: generationID,
 		Status:       generationStatusSuccess,
 		Message:      fmt.Sprintf("连续写作批次已生成%d章；情节可在后续批次继续", len(ids)),

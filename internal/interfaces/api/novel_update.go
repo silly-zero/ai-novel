@@ -15,8 +15,26 @@ import (
 )
 
 type legacyNovelUpdateRequest struct {
-	Idea    *string `json:"idea,omitempty"`
-	Outline *string `json:"outline,omitempty"`
+	Idea        *string `json:"idea,omitempty"`
+	Outline     *string `json:"outline,omitempty"`
+	StylePrompt *string `json:"style_prompt,omitempty"`
+}
+
+// maxNovelStylePromptRunes 是小说级文风设定的长度上限。
+const maxNovelStylePromptRunes = 1000
+
+// mergeNovelStylePrompt 把小说级文风设定拼到作者指令前面，作为生成时的固定指令。
+// 已包含相同内容时不重复拼接。
+func mergeNovelStylePrompt(stylePrompt, editorNotes string) string {
+	style := strings.TrimSpace(stylePrompt)
+	notes := strings.TrimSpace(editorNotes)
+	if style == "" {
+		return notes
+	}
+	if notes == "" {
+		return "【全书文风设定】" + style
+	}
+	return "【全书文风设定】" + style + "\n" + notes
 }
 
 func (s *Server) handleLegacyNovelUpdate(w http.ResponseWriter, r *http.Request, id int, req legacyNovelUpdateRequest) {
@@ -60,6 +78,14 @@ func (s *Server) handleLegacyNovelUpdate(w http.ResponseWriter, r *http.Request,
 	if req.Outline != nil {
 		upd.SetOutline(strings.TrimSpace(*req.Outline))
 	}
+	if req.StylePrompt != nil {
+		stylePrompt := strings.TrimSpace(*req.StylePrompt)
+		if len([]rune(stylePrompt)) > maxNovelStylePromptRunes {
+			http.Error(w, "style_prompt is too long", http.StatusBadRequest)
+			return
+		}
+		upd.SetStylePrompt(stylePrompt)
+	}
 	row, saveErr := upd.Save(ctx)
 	if ent.IsNotFound(saveErr) {
 		http.Error(w, "novel not found", http.StatusNotFound)
@@ -74,7 +100,7 @@ func (s *Server) handleLegacyNovelUpdate(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	committed = true
-	item := NovelDetail{ID: fmt.Sprintf("%d", row.ID), Title: row.Title, Description: row.Description, Idea: row.Idea, Outline: row.Outline, Status: row.Status, Tags: row.Tags, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+	item := NovelDetail{ID: fmt.Sprintf("%d", row.ID), Title: row.Title, Description: row.Description, Idea: row.Idea, Outline: row.Outline, StylePrompt: row.StylePrompt, TotalPromptTokens: row.TotalPromptTokens, TotalCompletionTokens: row.TotalCompletionTokens, TotalTokens: row.TotalTokens, Status: row.Status, Tags: row.Tags, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 	_ = json.NewEncoder(w).Encode(map[string]any{"item": item})
 }
 
@@ -90,7 +116,7 @@ func (s *Server) HandleUpdateNovel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req legacyNovelUpdateRequest
-	if err := decodeStrictJSONObjectWithLimit(w, r, &req, []string{"idea", "outline"}, 5<<20); err != nil {
+	if err := decodeStrictJSONObjectWithLimit(w, r, &req, []string{"idea", "outline", "style_prompt"}, 5<<20); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

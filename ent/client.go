@@ -19,6 +19,7 @@ import (
 	"github.com/ai-novel/studio/ent/chapterderivedtask"
 	"github.com/ai-novel/studio/ent/character"
 	"github.com/ai-novel/studio/ent/characterstateversion"
+	"github.com/ai-novel/studio/ent/generationrecord"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
 	"github.com/ai-novel/studio/ent/outlinephase"
@@ -41,6 +42,8 @@ type Client struct {
 	Character *CharacterClient
 	// CharacterStateVersion is the client for interacting with the CharacterStateVersion builders.
 	CharacterStateVersion *CharacterStateVersionClient
+	// GenerationRecord is the client for interacting with the GenerationRecord builders.
+	GenerationRecord *GenerationRecordClient
 	// MemoryEntry is the client for interacting with the MemoryEntry builders.
 	MemoryEntry *MemoryEntryClient
 	// Novel is the client for interacting with the Novel builders.
@@ -70,6 +73,7 @@ func (c *Client) init() {
 	c.ChapterDerivedTask = NewChapterDerivedTaskClient(c.config)
 	c.Character = NewCharacterClient(c.config)
 	c.CharacterStateVersion = NewCharacterStateVersionClient(c.config)
+	c.GenerationRecord = NewGenerationRecordClient(c.config)
 	c.MemoryEntry = NewMemoryEntryClient(c.config)
 	c.Novel = NewNovelClient(c.config)
 	c.OutlinePhase = NewOutlinePhaseClient(c.config)
@@ -173,6 +177,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		ChapterDerivedTask:       NewChapterDerivedTaskClient(cfg),
 		Character:                NewCharacterClient(cfg),
 		CharacterStateVersion:    NewCharacterStateVersionClient(cfg),
+		GenerationRecord:         NewGenerationRecordClient(cfg),
 		MemoryEntry:              NewMemoryEntryClient(cfg),
 		Novel:                    NewNovelClient(cfg),
 		OutlinePhase:             NewOutlinePhaseClient(cfg),
@@ -203,6 +208,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		ChapterDerivedTask:       NewChapterDerivedTaskClient(cfg),
 		Character:                NewCharacterClient(cfg),
 		CharacterStateVersion:    NewCharacterStateVersionClient(cfg),
+		GenerationRecord:         NewGenerationRecordClient(cfg),
 		MemoryEntry:              NewMemoryEntryClient(cfg),
 		Novel:                    NewNovelClient(cfg),
 		OutlinePhase:             NewOutlinePhaseClient(cfg),
@@ -240,7 +246,7 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.Chapter, c.ChapterDerivedTask, c.Character, c.CharacterStateVersion,
-		c.MemoryEntry, c.Novel, c.OutlinePhase, c.Relationship,
+		c.GenerationRecord, c.MemoryEntry, c.Novel, c.OutlinePhase, c.Relationship,
 		c.RelationshipStateVersion, c.WorldSetting, c.WorldStateVersion,
 	} {
 		n.Use(hooks...)
@@ -252,7 +258,7 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.Chapter, c.ChapterDerivedTask, c.Character, c.CharacterStateVersion,
-		c.MemoryEntry, c.Novel, c.OutlinePhase, c.Relationship,
+		c.GenerationRecord, c.MemoryEntry, c.Novel, c.OutlinePhase, c.Relationship,
 		c.RelationshipStateVersion, c.WorldSetting, c.WorldStateVersion,
 	} {
 		n.Intercept(interceptors...)
@@ -270,6 +276,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Character.mutate(ctx, m)
 	case *CharacterStateVersionMutation:
 		return c.CharacterStateVersion.mutate(ctx, m)
+	case *GenerationRecordMutation:
+		return c.GenerationRecord.mutate(ctx, m)
 	case *MemoryEntryMutation:
 		return c.MemoryEntry.mutate(ctx, m)
 	case *NovelMutation:
@@ -1010,6 +1018,139 @@ func (c *CharacterStateVersionClient) mutate(ctx context.Context, m *CharacterSt
 		return (&CharacterStateVersionDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown CharacterStateVersion mutation op: %q", m.Op())
+	}
+}
+
+// GenerationRecordClient is a client for the GenerationRecord schema.
+type GenerationRecordClient struct {
+	config
+}
+
+// NewGenerationRecordClient returns a client for the GenerationRecord from the given config.
+func NewGenerationRecordClient(c config) *GenerationRecordClient {
+	return &GenerationRecordClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `generationrecord.Hooks(f(g(h())))`.
+func (c *GenerationRecordClient) Use(hooks ...Hook) {
+	c.hooks.GenerationRecord = append(c.hooks.GenerationRecord, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `generationrecord.Intercept(f(g(h())))`.
+func (c *GenerationRecordClient) Intercept(interceptors ...Interceptor) {
+	c.inters.GenerationRecord = append(c.inters.GenerationRecord, interceptors...)
+}
+
+// Create returns a builder for creating a GenerationRecord entity.
+func (c *GenerationRecordClient) Create() *GenerationRecordCreate {
+	mutation := newGenerationRecordMutation(c.config, OpCreate)
+	return &GenerationRecordCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of GenerationRecord entities.
+func (c *GenerationRecordClient) CreateBulk(builders ...*GenerationRecordCreate) *GenerationRecordCreateBulk {
+	return &GenerationRecordCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *GenerationRecordClient) MapCreateBulk(slice any, setFunc func(*GenerationRecordCreate, int)) *GenerationRecordCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &GenerationRecordCreateBulk{err: fmt.Errorf("calling to GenerationRecordClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*GenerationRecordCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &GenerationRecordCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for GenerationRecord.
+func (c *GenerationRecordClient) Update() *GenerationRecordUpdate {
+	mutation := newGenerationRecordMutation(c.config, OpUpdate)
+	return &GenerationRecordUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *GenerationRecordClient) UpdateOne(_m *GenerationRecord) *GenerationRecordUpdateOne {
+	mutation := newGenerationRecordMutation(c.config, OpUpdateOne, withGenerationRecord(_m))
+	return &GenerationRecordUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *GenerationRecordClient) UpdateOneID(id int) *GenerationRecordUpdateOne {
+	mutation := newGenerationRecordMutation(c.config, OpUpdateOne, withGenerationRecordID(id))
+	return &GenerationRecordUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for GenerationRecord.
+func (c *GenerationRecordClient) Delete() *GenerationRecordDelete {
+	mutation := newGenerationRecordMutation(c.config, OpDelete)
+	return &GenerationRecordDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *GenerationRecordClient) DeleteOne(_m *GenerationRecord) *GenerationRecordDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *GenerationRecordClient) DeleteOneID(id int) *GenerationRecordDeleteOne {
+	builder := c.Delete().Where(generationrecord.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &GenerationRecordDeleteOne{builder}
+}
+
+// Query returns a query builder for GenerationRecord.
+func (c *GenerationRecordClient) Query() *GenerationRecordQuery {
+	return &GenerationRecordQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeGenerationRecord},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a GenerationRecord entity by its id.
+func (c *GenerationRecordClient) Get(ctx context.Context, id int) (*GenerationRecord, error) {
+	return c.Query().Where(generationrecord.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *GenerationRecordClient) GetX(ctx context.Context, id int) *GenerationRecord {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *GenerationRecordClient) Hooks() []Hook {
+	return c.hooks.GenerationRecord
+}
+
+// Interceptors returns the client interceptors.
+func (c *GenerationRecordClient) Interceptors() []Interceptor {
+	return c.inters.GenerationRecord
+}
+
+func (c *GenerationRecordClient) mutate(ctx context.Context, m *GenerationRecordMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&GenerationRecordCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&GenerationRecordUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&GenerationRecordUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&GenerationRecordDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown GenerationRecord mutation op: %q", m.Op())
 	}
 }
 
@@ -2123,13 +2264,13 @@ func (c *WorldStateVersionClient) mutate(ctx context.Context, m *WorldStateVersi
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		Chapter, ChapterDerivedTask, Character, CharacterStateVersion, MemoryEntry,
-		Novel, OutlinePhase, Relationship, RelationshipStateVersion, WorldSetting,
-		WorldStateVersion []ent.Hook
+		Chapter, ChapterDerivedTask, Character, CharacterStateVersion, GenerationRecord,
+		MemoryEntry, Novel, OutlinePhase, Relationship, RelationshipStateVersion,
+		WorldSetting, WorldStateVersion []ent.Hook
 	}
 	inters struct {
-		Chapter, ChapterDerivedTask, Character, CharacterStateVersion, MemoryEntry,
-		Novel, OutlinePhase, Relationship, RelationshipStateVersion, WorldSetting,
-		WorldStateVersion []ent.Interceptor
+		Chapter, ChapterDerivedTask, Character, CharacterStateVersion, GenerationRecord,
+		MemoryEntry, Novel, OutlinePhase, Relationship, RelationshipStateVersion,
+		WorldSetting, WorldStateVersion []ent.Interceptor
 	}
 )

@@ -9,6 +9,7 @@ import (
 	"github.com/ai-novel/studio/ent/chapterderivedtask"
 	"github.com/ai-novel/studio/ent/character"
 	"github.com/ai-novel/studio/ent/characterstateversion"
+	"github.com/ai-novel/studio/ent/generationrecord"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
 	"github.com/ai-novel/studio/ent/outlinephase"
@@ -129,6 +130,28 @@ func init() {
 	characterstateversion.DefaultUpdatedAt = characterstateversionDescUpdatedAt.Default.(func() time.Time)
 	// characterstateversion.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
 	characterstateversion.UpdateDefaultUpdatedAt = characterstateversionDescUpdatedAt.UpdateDefault.(func() time.Time)
+	generationrecordFields := schema.GenerationRecord{}.Fields()
+	_ = generationrecordFields
+	// generationrecordDescKind is the schema descriptor for kind field.
+	generationrecordDescKind := generationrecordFields[2].Descriptor()
+	// generationrecord.DefaultKind holds the default value on creation for the kind field.
+	generationrecord.DefaultKind = generationrecordDescKind.Default.(string)
+	// generationrecordDescPromptTokens is the schema descriptor for prompt_tokens field.
+	generationrecordDescPromptTokens := generationrecordFields[6].Descriptor()
+	// generationrecord.DefaultPromptTokens holds the default value on creation for the prompt_tokens field.
+	generationrecord.DefaultPromptTokens = generationrecordDescPromptTokens.Default.(int)
+	// generationrecordDescCompletionTokens is the schema descriptor for completion_tokens field.
+	generationrecordDescCompletionTokens := generationrecordFields[7].Descriptor()
+	// generationrecord.DefaultCompletionTokens holds the default value on creation for the completion_tokens field.
+	generationrecord.DefaultCompletionTokens = generationrecordDescCompletionTokens.Default.(int)
+	// generationrecordDescTotalTokens is the schema descriptor for total_tokens field.
+	generationrecordDescTotalTokens := generationrecordFields[8].Descriptor()
+	// generationrecord.DefaultTotalTokens holds the default value on creation for the total_tokens field.
+	generationrecord.DefaultTotalTokens = generationrecordDescTotalTokens.Default.(int)
+	// generationrecordDescCreatedAt is the schema descriptor for created_at field.
+	generationrecordDescCreatedAt := generationrecordFields[9].Descriptor()
+	// generationrecord.DefaultCreatedAt holds the default value on creation for the created_at field.
+	generationrecord.DefaultCreatedAt = generationrecordDescCreatedAt.Default.(func() time.Time)
 	memoryentryFields := schema.MemoryEntry{}.Fields()
 	_ = memoryentryFields
 	// memoryentryDescCreatedAt is the schema descriptor for created_at field.
@@ -137,16 +160,28 @@ func init() {
 	memoryentry.DefaultCreatedAt = memoryentryDescCreatedAt.Default.(func() time.Time)
 	novelFields := schema.Novel{}.Fields()
 	_ = novelFields
+	// novelDescTotalPromptTokens is the schema descriptor for total_prompt_tokens field.
+	novelDescTotalPromptTokens := novelFields[5].Descriptor()
+	// novel.DefaultTotalPromptTokens holds the default value on creation for the total_prompt_tokens field.
+	novel.DefaultTotalPromptTokens = novelDescTotalPromptTokens.Default.(int)
+	// novelDescTotalCompletionTokens is the schema descriptor for total_completion_tokens field.
+	novelDescTotalCompletionTokens := novelFields[6].Descriptor()
+	// novel.DefaultTotalCompletionTokens holds the default value on creation for the total_completion_tokens field.
+	novel.DefaultTotalCompletionTokens = novelDescTotalCompletionTokens.Default.(int)
+	// novelDescTotalTokens is the schema descriptor for total_tokens field.
+	novelDescTotalTokens := novelFields[7].Descriptor()
+	// novel.DefaultTotalTokens holds the default value on creation for the total_tokens field.
+	novel.DefaultTotalTokens = novelDescTotalTokens.Default.(int)
 	// novelDescStatus is the schema descriptor for status field.
-	novelDescStatus := novelFields[4].Descriptor()
+	novelDescStatus := novelFields[8].Descriptor()
 	// novel.DefaultStatus holds the default value on creation for the status field.
 	novel.DefaultStatus = novelDescStatus.Default.(string)
 	// novelDescCreatedAt is the schema descriptor for created_at field.
-	novelDescCreatedAt := novelFields[6].Descriptor()
+	novelDescCreatedAt := novelFields[10].Descriptor()
 	// novel.DefaultCreatedAt holds the default value on creation for the created_at field.
 	novel.DefaultCreatedAt = novelDescCreatedAt.Default.(func() time.Time)
 	// novelDescUpdatedAt is the schema descriptor for updated_at field.
-	novelDescUpdatedAt := novelFields[7].Descriptor()
+	novelDescUpdatedAt := novelFields[11].Descriptor()
 	// novel.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	novel.DefaultUpdatedAt = novelDescUpdatedAt.Default.(func() time.Time)
 	// novel.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.

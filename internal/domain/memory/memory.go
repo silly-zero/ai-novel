@@ -64,3 +64,15 @@ type ForeshadowEntry struct {
 type ForeshadowStore interface {
 	ListForeshadows(ctx context.Context, novelID string, beforeChapterIndex int) ([]ForeshadowEntry, error)
 }
+
+// ChapterSummary 是一章的剧情摘要（memoryentry.metadata.type = plot_summary）。
+type ChapterSummary struct {
+	ChapterIndex int
+	Content      string
+}
+
+// ChapterSummaryStore 是可选存储能力：按章节顺序返回当前章之前的剧情摘要，
+// 供 Librarian 确定性注入“前情回顾”（最近 N 章），不依赖向量相似度。
+type ChapterSummaryStore interface {
+	ListChapterSummaries(ctx context.Context, novelID string, beforeChapterIndex int) ([]ChapterSummary, error)
+}

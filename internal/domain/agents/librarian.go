@@ -301,7 +301,26 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 		}
 	}
 
-	// 6. 伏笔台账：确定性列出当前章之前尚未回收的伏笔，按章节从旧到新注入。
+	// 6. 前情回顾：确定性注入最近若干章的剧情摘要（按章节从旧到新），不依赖向量相似度。
+	// 长篇小说写到几十章后，模型对前情逐渐模糊；最近几章的摘要比只靠检索更稳。
+	if summaryStore, ok := l.vectorStore.(memory.ChapterSummaryStore); ok {
+		summaries, summaryErr := summaryStore.ListChapterSummaries(ctx, state.NovelID, state.ChapterIndex)
+		if summaryErr != nil {
+			return state, fmt.Errorf("librarian list chapter summaries: %w", summaryErr)
+		}
+		if len(summaries) > maxInjectedRecapSummaries {
+			summaries = summaries[len(summaries)-maxInjectedRecapSummaries:]
+		}
+		if len(summaries) > 0 {
+			contextBuilder.WriteString("【前情回顾（最近章节摘要）】\n")
+			for _, summary := range summaries {
+				fmt.Fprintf(&contextBuilder, "- [第%d章] %s\n", summary.ChapterIndex, strings.TrimSpace(summary.Content))
+			}
+			contextBuilder.WriteString("\n")
+		}
+	}
+
+	// 7. 伏笔台账：确定性列出当前章之前尚未回收的伏笔，按章节从旧到新注入。
 	// 只靠向量检索容易漏掉早期埋下的伏笔；这里不依赖相似度，保证“埋了就要记得”。
 	if foreshadowStore, ok := l.vectorStore.(memory.ForeshadowStore); ok {
 		foreshadows, foreshadowErr := foreshadowStore.ListForeshadows(ctx, state.NovelID, state.ChapterIndex)
@@ -341,6 +360,9 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 
 // maxInjectedForeshadows 是单次生成注入的未回收伏笔上限，避免长篇小说伏笔无限累积撑爆上下文。
 const maxInjectedForeshadows = 12
+
+// maxInjectedRecapSummaries 是单次生成注入的最近章节摘要条数上限。
+const maxInjectedRecapSummaries = 6
 
 // selectDiverseMemories 在按相似度排序的候选中优先保证每种记忆类型至少入选一条，
 // 再用剩余名额按原顺序补齐，避免同一章的多条同类事实占满上下文、挤掉伏笔或角色状态。

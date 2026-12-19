@@ -169,6 +169,38 @@ var (
 			},
 		},
 	}
+	// GenerationRecordsColumns holds the columns for the "generation_records" table.
+	GenerationRecordsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "novel_id", Type: field.TypeString},
+		{Name: "generation_id", Type: field.TypeString},
+		{Name: "kind", Type: field.TypeString, Default: "chapter"},
+		{Name: "status", Type: field.TypeString},
+		{Name: "message", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "error_code", Type: field.TypeString, Nullable: true},
+		{Name: "prompt_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "completion_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "total_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// GenerationRecordsTable holds the schema information for the "generation_records" table.
+	GenerationRecordsTable = &schema.Table{
+		Name:       "generation_records",
+		Columns:    GenerationRecordsColumns,
+		PrimaryKey: []*schema.Column{GenerationRecordsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "generationrecord_novel_id_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{GenerationRecordsColumns[1], GenerationRecordsColumns[10]},
+			},
+			{
+				Name:    "generationrecord_generation_id",
+				Unique:  false,
+				Columns: []*schema.Column{GenerationRecordsColumns[2]},
+			},
+		},
+	}
 	// MemoryEntriesColumns holds the columns for the "memory_entries" table.
 	MemoryEntriesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -199,6 +231,10 @@ var (
 		{Name: "description", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "idea", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "outline", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "style_prompt", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "total_prompt_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "total_completion_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "total_tokens", Type: field.TypeInt, Default: 0},
 		{Name: "status", Type: field.TypeString, Default: "Draft"},
 		{Name: "tags", Type: field.TypeJSON, Nullable: true},
 		{Name: "created_at", Type: field.TypeTime},
@@ -433,6 +469,7 @@ var (
 		ChapterDerivedTasksTable,
 		CharactersTable,
 		CharacterStateVersionsTable,
+		GenerationRecordsTable,
 		MemoryEntriesTable,
 		NovelsTable,
 		OutlinePhasesTable,

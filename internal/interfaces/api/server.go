@@ -399,10 +399,13 @@ func newServerWithConfig(engine generationEngine, db *ent.Client, cfg ServerConf
 	s.router.Put("/api/v1/novels/{id}", s.HandleUpdateNovel)
 	s.router.Delete("/api/v1/novels/{id}", s.HandleDeleteNovel)
 	s.router.Get("/api/v1/novels/{id}/chapters", s.HandleListChapters)
+	s.router.Get("/api/v1/novels/{id}/generation-history", s.HandleListGenerationHistory)
 	s.router.Get("/api/v1/novels/{id}/export", s.HandleExportNovel)
 	s.router.Get("/api/v1/novels/{id}/outline", s.HandleGetOutline)
 	s.router.Post("/api/v1/novels/{id}/outline/phases", s.HandleCreateOutlinePhase)
 	s.router.Patch("/api/v1/novels/{id}/outline/phases/{phase_id}", s.HandlePatchOutlinePhase)
+	s.router.Delete("/api/v1/novels/{id}/outline/phases/{phase_id}", s.HandleDeleteOutlinePhase)
+	s.router.Post("/api/v1/novels/{id}/outline/phases/{phase_id}/reorder", s.HandleReorderOutlinePhase)
 	s.router.Post("/api/v1/novels/{id}/chapters", s.HandleCreateChapter)
 	s.router.Get("/api/v1/chapters/{id}", s.HandleGetChapter)
 	s.router.Put("/api/v1/chapters/{id}", s.HandleUpdateChapter)
@@ -440,25 +443,32 @@ func newServerWithConfig(engine generationEngine, db *ent.Client, cfg ServerConf
 }
 
 type NovelSummary struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Description string    `json:"description,omitempty"`
-	Status      string    `json:"status"`
-	Tags        []string  `json:"tags,omitempty"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	Status      string   `json:"status"`
+	Tags        []string `json:"tags,omitempty"`
+	// 累计 token 用量，用于在列表展示成本。
+	TotalTokens int       `json:"total_tokens"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type NovelDetail struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Description string    `json:"description,omitempty"`
-	Idea        string    `json:"idea,omitempty"`
-	Outline     string    `json:"outline,omitempty"`
-	Status      string    `json:"status"`
-	Tags        []string  `json:"tags,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Idea        string `json:"idea,omitempty"`
+	Outline     string `json:"outline,omitempty"`
+	StylePrompt string `json:"style_prompt,omitempty"`
+	// 累计 token 用量，用于展示成本。
+	TotalPromptTokens     int       `json:"total_prompt_tokens"`
+	TotalCompletionTokens int       `json:"total_completion_tokens"`
+	TotalTokens           int       `json:"total_tokens"`
+	Status                string    `json:"status"`
+	Tags                  []string  `json:"tags,omitempty"`
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
 }
 
 const maxDerivedAPIErrorRunes = 1000
@@ -652,6 +662,7 @@ func (s *Server) HandleListNovels(w http.ResponseWriter, r *http.Request) {
 			Description: n.Description,
 			Status:      n.Status,
 			Tags:        n.Tags,
+			TotalTokens: n.TotalTokens,
 			CreatedAt:   n.CreatedAt,
 			UpdatedAt:   n.UpdatedAt,
 		})
@@ -760,15 +771,19 @@ func (s *Server) HandleGetNovel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	item := NovelDetail{
-		ID:          fmt.Sprintf("%d", row.ID),
-		Title:       row.Title,
-		Description: row.Description,
-		Idea:        row.Idea,
-		Outline:     row.Outline,
-		Status:      row.Status,
-		Tags:        row.Tags,
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
+		ID:                    fmt.Sprintf("%d", row.ID),
+		Title:                 row.Title,
+		Description:           row.Description,
+		Idea:                  row.Idea,
+		Outline:               row.Outline,
+		StylePrompt:           row.StylePrompt,
+		TotalPromptTokens:     row.TotalPromptTokens,
+		TotalCompletionTokens: row.TotalCompletionTokens,
+		TotalTokens:           row.TotalTokens,
+		Status:                row.Status,
+		Tags:                  row.Tags,
+		CreatedAt:             row.CreatedAt,
+		UpdatedAt:             row.UpdatedAt,
 	}
 
 	chapters := make([]ChapterItem, 0, len(row.Edges.Chapters))
@@ -1568,6 +1583,8 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			finalState,
 		)
 		result.Usage = usageSnapshot(usageRecorder)
+		s.recordNovelUsage(s.lifecycleCtx, novelIDInt, result.Usage)
+		s.recordGenerationHistory(s.lifecycleCtx, novelIDInt, "chapter", result)
 		session.release()
 		if r.Context().Err() == nil {
 			if terminalErr := sse.terminal(result); terminalErr != nil {
@@ -1601,6 +1618,10 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 		if existingOutline == "" {
 			existingOutline = strings.TrimSpace(row.Outline)
 		}
+		editorNotes = mergeNovelStylePrompt(row.StylePrompt, editorNotes)
+	} else {
+		// 无数据库（仅测试或未配置）：仍尝试合并请求里显式提供的文风设定。
+		editorNotes = mergeNovelStylePrompt("", editorNotes)
 	}
 
 	if outline == "" && idea == "" && existingOutline == "" {
@@ -1851,6 +1872,8 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 
 		s.releaseGenerationAdmission(novelIDInt, generationID)
 		result.Usage = usageSnapshot(usageRecorder)
+		s.recordNovelUsage(s.lifecycleCtx, novelIDInt, result.Usage)
+		s.recordGenerationHistory(s.lifecycleCtx, novelIDInt, "chapter", result)
 		resultChan <- result
 	}()
 
@@ -2058,34 +2081,32 @@ func (s *Server) HandlePreviewContext(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	if s.db != nil {
-		loadIdea := idea == ""
-		loadSavedOutline := req.OutlineMode != "full" && (outline == "" || existingOutline == "")
-		if loadIdea || loadSavedOutline {
-			loadCtx, loadCancel := context.WithTimeout(ctx, 5*time.Second)
-			row, qErr := s.db.Novel.Query().Where(novel.ID(*req.NovelID)).Only(loadCtx)
-			loadCancel()
-			if qErr != nil {
-				if ent.IsNotFound(qErr) {
-					http.Error(w, "novel not found", http.StatusNotFound)
-					return
-				}
-				if errors.Is(qErr, context.DeadlineExceeded) {
-					writePreviewContextError(w, http.StatusGatewayTimeout, previewContextErrorPayload{ErrorCode: "generation_timeout", Message: "加载小说超时，请稍后重试"})
-					return
-				}
-				http.Error(w, "failed to load novel", http.StatusInternalServerError)
+		// 总是加载小说行：除了补齐缺失的 Idea/大纲，还需要读取小说级文风设定拼进作者指令。
+		loadCtx, loadCancel := context.WithTimeout(ctx, 5*time.Second)
+		row, qErr := s.db.Novel.Query().Where(novel.ID(*req.NovelID)).Only(loadCtx)
+		loadCancel()
+		if qErr != nil {
+			if ent.IsNotFound(qErr) {
+				http.Error(w, "novel not found", http.StatusNotFound)
 				return
 			}
-			if idea == "" {
-				idea = strings.TrimSpace(row.Idea)
+			if errors.Is(qErr, context.DeadlineExceeded) {
+				writePreviewContextError(w, http.StatusGatewayTimeout, previewContextErrorPayload{ErrorCode: "generation_timeout", Message: "加载小说超时，请稍后重试"})
+				return
 			}
-			if outline == "" && req.OutlineMode != "full" {
-				outline = strings.TrimSpace(row.Outline)
-			}
-			if existingOutline == "" && req.OutlineMode != "full" {
-				existingOutline = strings.TrimSpace(row.Outline)
-			}
+			http.Error(w, "failed to load novel", http.StatusInternalServerError)
+			return
 		}
+		if idea == "" {
+			idea = strings.TrimSpace(row.Idea)
+		}
+		if outline == "" && req.OutlineMode != "full" {
+			outline = strings.TrimSpace(row.Outline)
+		}
+		if existingOutline == "" && req.OutlineMode != "full" {
+			existingOutline = strings.TrimSpace(row.Outline)
+		}
+		editorNotes = mergeNovelStylePrompt(row.StylePrompt, editorNotes)
 	}
 	if req.OutlineMode == "replan_unfinished" && outline == "" && existingOutline == "" {
 		http.Error(w, "replan_unfinished requires an existing outline", http.StatusBadRequest)

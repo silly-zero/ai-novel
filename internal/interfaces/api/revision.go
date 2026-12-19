@@ -142,5 +142,7 @@ func (s *Server) HandleReviseChapter(w http.ResponseWriter, r *http.Request) {
 			Usage:        usageSnapshot(usageRecorder),
 		}
 	}
+	s.recordNovelUsage(s.lifecycleCtx, novelID, result.Usage)
+	s.recordGenerationHistory(s.lifecycleCtx, novelID, "revision", result)
 	_ = sse.terminal(result)
 }

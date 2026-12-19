@@ -15,6 +15,7 @@ import (
 	"github.com/ai-novel/studio/ent/chapterderivedtask"
 	"github.com/ai-novel/studio/ent/character"
 	"github.com/ai-novel/studio/ent/characterstateversion"
+	"github.com/ai-novel/studio/ent/generationrecord"
 	"github.com/ai-novel/studio/ent/memoryentry"
 	"github.com/ai-novel/studio/ent/novel"
 	"github.com/ai-novel/studio/ent/outlinephase"
@@ -38,6 +39,7 @@ const (
 	TypeChapterDerivedTask       = "ChapterDerivedTask"
 	TypeCharacter                = "Character"
 	TypeCharacterStateVersion    = "CharacterStateVersion"
+	TypeGenerationRecord         = "GenerationRecord"
 	TypeMemoryEntry              = "MemoryEntry"
 	TypeNovel                    = "Novel"
 	TypeOutlinePhase             = "OutlinePhase"
@@ -4692,6 +4694,961 @@ func (m *CharacterStateVersionMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown CharacterStateVersion edge %s", name)
 }
 
+// GenerationRecordMutation represents an operation that mutates the GenerationRecord nodes in the graph.
+type GenerationRecordMutation struct {
+	config
+	op                   Op
+	typ                  string
+	id                   *int
+	novel_id             *string
+	generation_id        *string
+	kind                 *string
+	status               *string
+	message              *string
+	error_code           *string
+	prompt_tokens        *int
+	addprompt_tokens     *int
+	completion_tokens    *int
+	addcompletion_tokens *int
+	total_tokens         *int
+	addtotal_tokens      *int
+	created_at           *time.Time
+	clearedFields        map[string]struct{}
+	done                 bool
+	oldValue             func(context.Context) (*GenerationRecord, error)
+	predicates           []predicate.GenerationRecord
+}
+
+var _ ent.Mutation = (*GenerationRecordMutation)(nil)
+
+// generationrecordOption allows management of the mutation configuration using functional options.
+type generationrecordOption func(*GenerationRecordMutation)
+
+// newGenerationRecordMutation creates new mutation for the GenerationRecord entity.
+func newGenerationRecordMutation(c config, op Op, opts ...generationrecordOption) *GenerationRecordMutation {
+	m := &GenerationRecordMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeGenerationRecord,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withGenerationRecordID sets the ID field of the mutation.
+func withGenerationRecordID(id int) generationrecordOption {
+	return func(m *GenerationRecordMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *GenerationRecord
+		)
+		m.oldValue = func(ctx context.Context) (*GenerationRecord, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().GenerationRecord.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withGenerationRecord sets the old GenerationRecord of the mutation.
+func withGenerationRecord(node *GenerationRecord) generationrecordOption {
+	return func(m *GenerationRecordMutation) {
+		m.oldValue = func(context.Context) (*GenerationRecord, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m GenerationRecordMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m GenerationRecordMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *GenerationRecordMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *GenerationRecordMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().GenerationRecord.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetNovelID sets the "novel_id" field.
+func (m *GenerationRecordMutation) SetNovelID(s string) {
+	m.novel_id = &s
+}
+
+// NovelID returns the value of the "novel_id" field in the mutation.
+func (m *GenerationRecordMutation) NovelID() (r string, exists bool) {
+	v := m.novel_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNovelID returns the old "novel_id" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldNovelID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNovelID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNovelID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNovelID: %w", err)
+	}
+	return oldValue.NovelID, nil
+}
+
+// ResetNovelID resets all changes to the "novel_id" field.
+func (m *GenerationRecordMutation) ResetNovelID() {
+	m.novel_id = nil
+}
+
+// SetGenerationID sets the "generation_id" field.
+func (m *GenerationRecordMutation) SetGenerationID(s string) {
+	m.generation_id = &s
+}
+
+// GenerationID returns the value of the "generation_id" field in the mutation.
+func (m *GenerationRecordMutation) GenerationID() (r string, exists bool) {
+	v := m.generation_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGenerationID returns the old "generation_id" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldGenerationID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGenerationID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGenerationID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGenerationID: %w", err)
+	}
+	return oldValue.GenerationID, nil
+}
+
+// ResetGenerationID resets all changes to the "generation_id" field.
+func (m *GenerationRecordMutation) ResetGenerationID() {
+	m.generation_id = nil
+}
+
+// SetKind sets the "kind" field.
+func (m *GenerationRecordMutation) SetKind(s string) {
+	m.kind = &s
+}
+
+// Kind returns the value of the "kind" field in the mutation.
+func (m *GenerationRecordMutation) Kind() (r string, exists bool) {
+	v := m.kind
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKind returns the old "kind" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldKind(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKind is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKind requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKind: %w", err)
+	}
+	return oldValue.Kind, nil
+}
+
+// ResetKind resets all changes to the "kind" field.
+func (m *GenerationRecordMutation) ResetKind() {
+	m.kind = nil
+}
+
+// SetStatus sets the "status" field.
+func (m *GenerationRecordMutation) SetStatus(s string) {
+	m.status = &s
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *GenerationRecordMutation) Status() (r string, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *GenerationRecordMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetMessage sets the "message" field.
+func (m *GenerationRecordMutation) SetMessage(s string) {
+	m.message = &s
+}
+
+// Message returns the value of the "message" field in the mutation.
+func (m *GenerationRecordMutation) Message() (r string, exists bool) {
+	v := m.message
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMessage returns the old "message" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldMessage(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMessage is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMessage requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMessage: %w", err)
+	}
+	return oldValue.Message, nil
+}
+
+// ClearMessage clears the value of the "message" field.
+func (m *GenerationRecordMutation) ClearMessage() {
+	m.message = nil
+	m.clearedFields[generationrecord.FieldMessage] = struct{}{}
+}
+
+// MessageCleared returns if the "message" field was cleared in this mutation.
+func (m *GenerationRecordMutation) MessageCleared() bool {
+	_, ok := m.clearedFields[generationrecord.FieldMessage]
+	return ok
+}
+
+// ResetMessage resets all changes to the "message" field.
+func (m *GenerationRecordMutation) ResetMessage() {
+	m.message = nil
+	delete(m.clearedFields, generationrecord.FieldMessage)
+}
+
+// SetErrorCode sets the "error_code" field.
+func (m *GenerationRecordMutation) SetErrorCode(s string) {
+	m.error_code = &s
+}
+
+// ErrorCode returns the value of the "error_code" field in the mutation.
+func (m *GenerationRecordMutation) ErrorCode() (r string, exists bool) {
+	v := m.error_code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldErrorCode returns the old "error_code" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldErrorCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldErrorCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldErrorCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldErrorCode: %w", err)
+	}
+	return oldValue.ErrorCode, nil
+}
+
+// ClearErrorCode clears the value of the "error_code" field.
+func (m *GenerationRecordMutation) ClearErrorCode() {
+	m.error_code = nil
+	m.clearedFields[generationrecord.FieldErrorCode] = struct{}{}
+}
+
+// ErrorCodeCleared returns if the "error_code" field was cleared in this mutation.
+func (m *GenerationRecordMutation) ErrorCodeCleared() bool {
+	_, ok := m.clearedFields[generationrecord.FieldErrorCode]
+	return ok
+}
+
+// ResetErrorCode resets all changes to the "error_code" field.
+func (m *GenerationRecordMutation) ResetErrorCode() {
+	m.error_code = nil
+	delete(m.clearedFields, generationrecord.FieldErrorCode)
+}
+
+// SetPromptTokens sets the "prompt_tokens" field.
+func (m *GenerationRecordMutation) SetPromptTokens(i int) {
+	m.prompt_tokens = &i
+	m.addprompt_tokens = nil
+}
+
+// PromptTokens returns the value of the "prompt_tokens" field in the mutation.
+func (m *GenerationRecordMutation) PromptTokens() (r int, exists bool) {
+	v := m.prompt_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPromptTokens returns the old "prompt_tokens" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldPromptTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPromptTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPromptTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPromptTokens: %w", err)
+	}
+	return oldValue.PromptTokens, nil
+}
+
+// AddPromptTokens adds i to the "prompt_tokens" field.
+func (m *GenerationRecordMutation) AddPromptTokens(i int) {
+	if m.addprompt_tokens != nil {
+		*m.addprompt_tokens += i
+	} else {
+		m.addprompt_tokens = &i
+	}
+}
+
+// AddedPromptTokens returns the value that was added to the "prompt_tokens" field in this mutation.
+func (m *GenerationRecordMutation) AddedPromptTokens() (r int, exists bool) {
+	v := m.addprompt_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPromptTokens resets all changes to the "prompt_tokens" field.
+func (m *GenerationRecordMutation) ResetPromptTokens() {
+	m.prompt_tokens = nil
+	m.addprompt_tokens = nil
+}
+
+// SetCompletionTokens sets the "completion_tokens" field.
+func (m *GenerationRecordMutation) SetCompletionTokens(i int) {
+	m.completion_tokens = &i
+	m.addcompletion_tokens = nil
+}
+
+// CompletionTokens returns the value of the "completion_tokens" field in the mutation.
+func (m *GenerationRecordMutation) CompletionTokens() (r int, exists bool) {
+	v := m.completion_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCompletionTokens returns the old "completion_tokens" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldCompletionTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCompletionTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCompletionTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCompletionTokens: %w", err)
+	}
+	return oldValue.CompletionTokens, nil
+}
+
+// AddCompletionTokens adds i to the "completion_tokens" field.
+func (m *GenerationRecordMutation) AddCompletionTokens(i int) {
+	if m.addcompletion_tokens != nil {
+		*m.addcompletion_tokens += i
+	} else {
+		m.addcompletion_tokens = &i
+	}
+}
+
+// AddedCompletionTokens returns the value that was added to the "completion_tokens" field in this mutation.
+func (m *GenerationRecordMutation) AddedCompletionTokens() (r int, exists bool) {
+	v := m.addcompletion_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCompletionTokens resets all changes to the "completion_tokens" field.
+func (m *GenerationRecordMutation) ResetCompletionTokens() {
+	m.completion_tokens = nil
+	m.addcompletion_tokens = nil
+}
+
+// SetTotalTokens sets the "total_tokens" field.
+func (m *GenerationRecordMutation) SetTotalTokens(i int) {
+	m.total_tokens = &i
+	m.addtotal_tokens = nil
+}
+
+// TotalTokens returns the value of the "total_tokens" field in the mutation.
+func (m *GenerationRecordMutation) TotalTokens() (r int, exists bool) {
+	v := m.total_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTotalTokens returns the old "total_tokens" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldTotalTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTotalTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTotalTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTotalTokens: %w", err)
+	}
+	return oldValue.TotalTokens, nil
+}
+
+// AddTotalTokens adds i to the "total_tokens" field.
+func (m *GenerationRecordMutation) AddTotalTokens(i int) {
+	if m.addtotal_tokens != nil {
+		*m.addtotal_tokens += i
+	} else {
+		m.addtotal_tokens = &i
+	}
+}
+
+// AddedTotalTokens returns the value that was added to the "total_tokens" field in this mutation.
+func (m *GenerationRecordMutation) AddedTotalTokens() (r int, exists bool) {
+	v := m.addtotal_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTotalTokens resets all changes to the "total_tokens" field.
+func (m *GenerationRecordMutation) ResetTotalTokens() {
+	m.total_tokens = nil
+	m.addtotal_tokens = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *GenerationRecordMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *GenerationRecordMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the GenerationRecord entity.
+// If the GenerationRecord object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GenerationRecordMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *GenerationRecordMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// Where appends a list predicates to the GenerationRecordMutation builder.
+func (m *GenerationRecordMutation) Where(ps ...predicate.GenerationRecord) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the GenerationRecordMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *GenerationRecordMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.GenerationRecord, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *GenerationRecordMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *GenerationRecordMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (GenerationRecord).
+func (m *GenerationRecordMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *GenerationRecordMutation) Fields() []string {
+	fields := make([]string, 0, 10)
+	if m.novel_id != nil {
+		fields = append(fields, generationrecord.FieldNovelID)
+	}
+	if m.generation_id != nil {
+		fields = append(fields, generationrecord.FieldGenerationID)
+	}
+	if m.kind != nil {
+		fields = append(fields, generationrecord.FieldKind)
+	}
+	if m.status != nil {
+		fields = append(fields, generationrecord.FieldStatus)
+	}
+	if m.message != nil {
+		fields = append(fields, generationrecord.FieldMessage)
+	}
+	if m.error_code != nil {
+		fields = append(fields, generationrecord.FieldErrorCode)
+	}
+	if m.prompt_tokens != nil {
+		fields = append(fields, generationrecord.FieldPromptTokens)
+	}
+	if m.completion_tokens != nil {
+		fields = append(fields, generationrecord.FieldCompletionTokens)
+	}
+	if m.total_tokens != nil {
+		fields = append(fields, generationrecord.FieldTotalTokens)
+	}
+	if m.created_at != nil {
+		fields = append(fields, generationrecord.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *GenerationRecordMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case generationrecord.FieldNovelID:
+		return m.NovelID()
+	case generationrecord.FieldGenerationID:
+		return m.GenerationID()
+	case generationrecord.FieldKind:
+		return m.Kind()
+	case generationrecord.FieldStatus:
+		return m.Status()
+	case generationrecord.FieldMessage:
+		return m.Message()
+	case generationrecord.FieldErrorCode:
+		return m.ErrorCode()
+	case generationrecord.FieldPromptTokens:
+		return m.PromptTokens()
+	case generationrecord.FieldCompletionTokens:
+		return m.CompletionTokens()
+	case generationrecord.FieldTotalTokens:
+		return m.TotalTokens()
+	case generationrecord.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *GenerationRecordMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case generationrecord.FieldNovelID:
+		return m.OldNovelID(ctx)
+	case generationrecord.FieldGenerationID:
+		return m.OldGenerationID(ctx)
+	case generationrecord.FieldKind:
+		return m.OldKind(ctx)
+	case generationrecord.FieldStatus:
+		return m.OldStatus(ctx)
+	case generationrecord.FieldMessage:
+		return m.OldMessage(ctx)
+	case generationrecord.FieldErrorCode:
+		return m.OldErrorCode(ctx)
+	case generationrecord.FieldPromptTokens:
+		return m.OldPromptTokens(ctx)
+	case generationrecord.FieldCompletionTokens:
+		return m.OldCompletionTokens(ctx)
+	case generationrecord.FieldTotalTokens:
+		return m.OldTotalTokens(ctx)
+	case generationrecord.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown GenerationRecord field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GenerationRecordMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case generationrecord.FieldNovelID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNovelID(v)
+		return nil
+	case generationrecord.FieldGenerationID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGenerationID(v)
+		return nil
+	case generationrecord.FieldKind:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKind(v)
+		return nil
+	case generationrecord.FieldStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case generationrecord.FieldMessage:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMessage(v)
+		return nil
+	case generationrecord.FieldErrorCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetErrorCode(v)
+		return nil
+	case generationrecord.FieldPromptTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPromptTokens(v)
+		return nil
+	case generationrecord.FieldCompletionTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCompletionTokens(v)
+		return nil
+	case generationrecord.FieldTotalTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTotalTokens(v)
+		return nil
+	case generationrecord.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GenerationRecord field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *GenerationRecordMutation) AddedFields() []string {
+	var fields []string
+	if m.addprompt_tokens != nil {
+		fields = append(fields, generationrecord.FieldPromptTokens)
+	}
+	if m.addcompletion_tokens != nil {
+		fields = append(fields, generationrecord.FieldCompletionTokens)
+	}
+	if m.addtotal_tokens != nil {
+		fields = append(fields, generationrecord.FieldTotalTokens)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *GenerationRecordMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case generationrecord.FieldPromptTokens:
+		return m.AddedPromptTokens()
+	case generationrecord.FieldCompletionTokens:
+		return m.AddedCompletionTokens()
+	case generationrecord.FieldTotalTokens:
+		return m.AddedTotalTokens()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *GenerationRecordMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case generationrecord.FieldPromptTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPromptTokens(v)
+		return nil
+	case generationrecord.FieldCompletionTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCompletionTokens(v)
+		return nil
+	case generationrecord.FieldTotalTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTotalTokens(v)
+		return nil
+	}
+	return fmt.Errorf("unknown GenerationRecord numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *GenerationRecordMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(generationrecord.FieldMessage) {
+		fields = append(fields, generationrecord.FieldMessage)
+	}
+	if m.FieldCleared(generationrecord.FieldErrorCode) {
+		fields = append(fields, generationrecord.FieldErrorCode)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *GenerationRecordMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *GenerationRecordMutation) ClearField(name string) error {
+	switch name {
+	case generationrecord.FieldMessage:
+		m.ClearMessage()
+		return nil
+	case generationrecord.FieldErrorCode:
+		m.ClearErrorCode()
+		return nil
+	}
+	return fmt.Errorf("unknown GenerationRecord nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *GenerationRecordMutation) ResetField(name string) error {
+	switch name {
+	case generationrecord.FieldNovelID:
+		m.ResetNovelID()
+		return nil
+	case generationrecord.FieldGenerationID:
+		m.ResetGenerationID()
+		return nil
+	case generationrecord.FieldKind:
+		m.ResetKind()
+		return nil
+	case generationrecord.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case generationrecord.FieldMessage:
+		m.ResetMessage()
+		return nil
+	case generationrecord.FieldErrorCode:
+		m.ResetErrorCode()
+		return nil
+	case generationrecord.FieldPromptTokens:
+		m.ResetPromptTokens()
+		return nil
+	case generationrecord.FieldCompletionTokens:
+		m.ResetCompletionTokens()
+		return nil
+	case generationrecord.FieldTotalTokens:
+		m.ResetTotalTokens()
+		return nil
+	case generationrecord.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown GenerationRecord field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *GenerationRecordMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *GenerationRecordMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *GenerationRecordMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *GenerationRecordMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *GenerationRecordMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *GenerationRecordMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *GenerationRecordMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown GenerationRecord unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *GenerationRecordMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown GenerationRecord edge %s", name)
+}
+
 // MemoryEntryMutation represents an operation that mutates the MemoryEntry nodes in the graph.
 type MemoryEntryMutation struct {
 	config
@@ -5329,28 +6286,35 @@ func (m *MemoryEntryMutation) ResetEdge(name string) error {
 // NovelMutation represents an operation that mutates the Novel nodes in the graph.
 type NovelMutation struct {
 	config
-	op                    Op
-	typ                   string
-	id                    *int
-	title                 *string
-	description           *string
-	idea                  *string
-	outline               *string
-	status                *string
-	tags                  *[]string
-	appendtags            []string
-	created_at            *time.Time
-	updated_at            *time.Time
-	clearedFields         map[string]struct{}
-	chapters              map[int]struct{}
-	removedchapters       map[int]struct{}
-	clearedchapters       bool
-	outline_phases        map[int]struct{}
-	removedoutline_phases map[int]struct{}
-	clearedoutline_phases bool
-	done                  bool
-	oldValue              func(context.Context) (*Novel, error)
-	predicates            []predicate.Novel
+	op                         Op
+	typ                        string
+	id                         *int
+	title                      *string
+	description                *string
+	idea                       *string
+	outline                    *string
+	style_prompt               *string
+	total_prompt_tokens        *int
+	addtotal_prompt_tokens     *int
+	total_completion_tokens    *int
+	addtotal_completion_tokens *int
+	total_tokens               *int
+	addtotal_tokens            *int
+	status                     *string
+	tags                       *[]string
+	appendtags                 []string
+	created_at                 *time.Time
+	updated_at                 *time.Time
+	clearedFields              map[string]struct{}
+	chapters                   map[int]struct{}
+	removedchapters            map[int]struct{}
+	clearedchapters            bool
+	outline_phases             map[int]struct{}
+	removedoutline_phases      map[int]struct{}
+	clearedoutline_phases      bool
+	done                       bool
+	oldValue                   func(context.Context) (*Novel, error)
+	predicates                 []predicate.Novel
 }
 
 var _ ent.Mutation = (*NovelMutation)(nil)
@@ -5632,6 +6596,223 @@ func (m *NovelMutation) OutlineCleared() bool {
 func (m *NovelMutation) ResetOutline() {
 	m.outline = nil
 	delete(m.clearedFields, novel.FieldOutline)
+}
+
+// SetStylePrompt sets the "style_prompt" field.
+func (m *NovelMutation) SetStylePrompt(s string) {
+	m.style_prompt = &s
+}
+
+// StylePrompt returns the value of the "style_prompt" field in the mutation.
+func (m *NovelMutation) StylePrompt() (r string, exists bool) {
+	v := m.style_prompt
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStylePrompt returns the old "style_prompt" field's value of the Novel entity.
+// If the Novel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NovelMutation) OldStylePrompt(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStylePrompt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStylePrompt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStylePrompt: %w", err)
+	}
+	return oldValue.StylePrompt, nil
+}
+
+// ClearStylePrompt clears the value of the "style_prompt" field.
+func (m *NovelMutation) ClearStylePrompt() {
+	m.style_prompt = nil
+	m.clearedFields[novel.FieldStylePrompt] = struct{}{}
+}
+
+// StylePromptCleared returns if the "style_prompt" field was cleared in this mutation.
+func (m *NovelMutation) StylePromptCleared() bool {
+	_, ok := m.clearedFields[novel.FieldStylePrompt]
+	return ok
+}
+
+// ResetStylePrompt resets all changes to the "style_prompt" field.
+func (m *NovelMutation) ResetStylePrompt() {
+	m.style_prompt = nil
+	delete(m.clearedFields, novel.FieldStylePrompt)
+}
+
+// SetTotalPromptTokens sets the "total_prompt_tokens" field.
+func (m *NovelMutation) SetTotalPromptTokens(i int) {
+	m.total_prompt_tokens = &i
+	m.addtotal_prompt_tokens = nil
+}
+
+// TotalPromptTokens returns the value of the "total_prompt_tokens" field in the mutation.
+func (m *NovelMutation) TotalPromptTokens() (r int, exists bool) {
+	v := m.total_prompt_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTotalPromptTokens returns the old "total_prompt_tokens" field's value of the Novel entity.
+// If the Novel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NovelMutation) OldTotalPromptTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTotalPromptTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTotalPromptTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTotalPromptTokens: %w", err)
+	}
+	return oldValue.TotalPromptTokens, nil
+}
+
+// AddTotalPromptTokens adds i to the "total_prompt_tokens" field.
+func (m *NovelMutation) AddTotalPromptTokens(i int) {
+	if m.addtotal_prompt_tokens != nil {
+		*m.addtotal_prompt_tokens += i
+	} else {
+		m.addtotal_prompt_tokens = &i
+	}
+}
+
+// AddedTotalPromptTokens returns the value that was added to the "total_prompt_tokens" field in this mutation.
+func (m *NovelMutation) AddedTotalPromptTokens() (r int, exists bool) {
+	v := m.addtotal_prompt_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTotalPromptTokens resets all changes to the "total_prompt_tokens" field.
+func (m *NovelMutation) ResetTotalPromptTokens() {
+	m.total_prompt_tokens = nil
+	m.addtotal_prompt_tokens = nil
+}
+
+// SetTotalCompletionTokens sets the "total_completion_tokens" field.
+func (m *NovelMutation) SetTotalCompletionTokens(i int) {
+	m.total_completion_tokens = &i
+	m.addtotal_completion_tokens = nil
+}
+
+// TotalCompletionTokens returns the value of the "total_completion_tokens" field in the mutation.
+func (m *NovelMutation) TotalCompletionTokens() (r int, exists bool) {
+	v := m.total_completion_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTotalCompletionTokens returns the old "total_completion_tokens" field's value of the Novel entity.
+// If the Novel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NovelMutation) OldTotalCompletionTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTotalCompletionTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTotalCompletionTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTotalCompletionTokens: %w", err)
+	}
+	return oldValue.TotalCompletionTokens, nil
+}
+
+// AddTotalCompletionTokens adds i to the "total_completion_tokens" field.
+func (m *NovelMutation) AddTotalCompletionTokens(i int) {
+	if m.addtotal_completion_tokens != nil {
+		*m.addtotal_completion_tokens += i
+	} else {
+		m.addtotal_completion_tokens = &i
+	}
+}
+
+// AddedTotalCompletionTokens returns the value that was added to the "total_completion_tokens" field in this mutation.
+func (m *NovelMutation) AddedTotalCompletionTokens() (r int, exists bool) {
+	v := m.addtotal_completion_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTotalCompletionTokens resets all changes to the "total_completion_tokens" field.
+func (m *NovelMutation) ResetTotalCompletionTokens() {
+	m.total_completion_tokens = nil
+	m.addtotal_completion_tokens = nil
+}
+
+// SetTotalTokens sets the "total_tokens" field.
+func (m *NovelMutation) SetTotalTokens(i int) {
+	m.total_tokens = &i
+	m.addtotal_tokens = nil
+}
+
+// TotalTokens returns the value of the "total_tokens" field in the mutation.
+func (m *NovelMutation) TotalTokens() (r int, exists bool) {
+	v := m.total_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTotalTokens returns the old "total_tokens" field's value of the Novel entity.
+// If the Novel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *NovelMutation) OldTotalTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTotalTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTotalTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTotalTokens: %w", err)
+	}
+	return oldValue.TotalTokens, nil
+}
+
+// AddTotalTokens adds i to the "total_tokens" field.
+func (m *NovelMutation) AddTotalTokens(i int) {
+	if m.addtotal_tokens != nil {
+		*m.addtotal_tokens += i
+	} else {
+		m.addtotal_tokens = &i
+	}
+}
+
+// AddedTotalTokens returns the value that was added to the "total_tokens" field in this mutation.
+func (m *NovelMutation) AddedTotalTokens() (r int, exists bool) {
+	v := m.addtotal_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTotalTokens resets all changes to the "total_tokens" field.
+func (m *NovelMutation) ResetTotalTokens() {
+	m.total_tokens = nil
+	m.addtotal_tokens = nil
 }
 
 // SetStatus sets the "status" field.
@@ -5949,7 +7130,7 @@ func (m *NovelMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *NovelMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 12)
 	if m.title != nil {
 		fields = append(fields, novel.FieldTitle)
 	}
@@ -5961,6 +7142,18 @@ func (m *NovelMutation) Fields() []string {
 	}
 	if m.outline != nil {
 		fields = append(fields, novel.FieldOutline)
+	}
+	if m.style_prompt != nil {
+		fields = append(fields, novel.FieldStylePrompt)
+	}
+	if m.total_prompt_tokens != nil {
+		fields = append(fields, novel.FieldTotalPromptTokens)
+	}
+	if m.total_completion_tokens != nil {
+		fields = append(fields, novel.FieldTotalCompletionTokens)
+	}
+	if m.total_tokens != nil {
+		fields = append(fields, novel.FieldTotalTokens)
 	}
 	if m.status != nil {
 		fields = append(fields, novel.FieldStatus)
@@ -5990,6 +7183,14 @@ func (m *NovelMutation) Field(name string) (ent.Value, bool) {
 		return m.Idea()
 	case novel.FieldOutline:
 		return m.Outline()
+	case novel.FieldStylePrompt:
+		return m.StylePrompt()
+	case novel.FieldTotalPromptTokens:
+		return m.TotalPromptTokens()
+	case novel.FieldTotalCompletionTokens:
+		return m.TotalCompletionTokens()
+	case novel.FieldTotalTokens:
+		return m.TotalTokens()
 	case novel.FieldStatus:
 		return m.Status()
 	case novel.FieldTags:
@@ -6015,6 +7216,14 @@ func (m *NovelMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldIdea(ctx)
 	case novel.FieldOutline:
 		return m.OldOutline(ctx)
+	case novel.FieldStylePrompt:
+		return m.OldStylePrompt(ctx)
+	case novel.FieldTotalPromptTokens:
+		return m.OldTotalPromptTokens(ctx)
+	case novel.FieldTotalCompletionTokens:
+		return m.OldTotalCompletionTokens(ctx)
+	case novel.FieldTotalTokens:
+		return m.OldTotalTokens(ctx)
 	case novel.FieldStatus:
 		return m.OldStatus(ctx)
 	case novel.FieldTags:
@@ -6060,6 +7269,34 @@ func (m *NovelMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetOutline(v)
 		return nil
+	case novel.FieldStylePrompt:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStylePrompt(v)
+		return nil
+	case novel.FieldTotalPromptTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTotalPromptTokens(v)
+		return nil
+	case novel.FieldTotalCompletionTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTotalCompletionTokens(v)
+		return nil
+	case novel.FieldTotalTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTotalTokens(v)
+		return nil
 	case novel.FieldStatus:
 		v, ok := value.(string)
 		if !ok {
@@ -6095,13 +7332,31 @@ func (m *NovelMutation) SetField(name string, value ent.Value) error {
 // AddedFields returns all numeric fields that were incremented/decremented during
 // this mutation.
 func (m *NovelMutation) AddedFields() []string {
-	return nil
+	var fields []string
+	if m.addtotal_prompt_tokens != nil {
+		fields = append(fields, novel.FieldTotalPromptTokens)
+	}
+	if m.addtotal_completion_tokens != nil {
+		fields = append(fields, novel.FieldTotalCompletionTokens)
+	}
+	if m.addtotal_tokens != nil {
+		fields = append(fields, novel.FieldTotalTokens)
+	}
+	return fields
 }
 
 // AddedField returns the numeric value that was incremented/decremented on a field
 // with the given name. The second boolean return value indicates that this field
 // was not set, or was not defined in the schema.
 func (m *NovelMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case novel.FieldTotalPromptTokens:
+		return m.AddedTotalPromptTokens()
+	case novel.FieldTotalCompletionTokens:
+		return m.AddedTotalCompletionTokens()
+	case novel.FieldTotalTokens:
+		return m.AddedTotalTokens()
+	}
 	return nil, false
 }
 
@@ -6110,6 +7365,27 @@ func (m *NovelMutation) AddedField(name string) (ent.Value, bool) {
 // type.
 func (m *NovelMutation) AddField(name string, value ent.Value) error {
 	switch name {
+	case novel.FieldTotalPromptTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTotalPromptTokens(v)
+		return nil
+	case novel.FieldTotalCompletionTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTotalCompletionTokens(v)
+		return nil
+	case novel.FieldTotalTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTotalTokens(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Novel numeric field %s", name)
 }
@@ -6126,6 +7402,9 @@ func (m *NovelMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(novel.FieldOutline) {
 		fields = append(fields, novel.FieldOutline)
+	}
+	if m.FieldCleared(novel.FieldStylePrompt) {
+		fields = append(fields, novel.FieldStylePrompt)
 	}
 	if m.FieldCleared(novel.FieldTags) {
 		fields = append(fields, novel.FieldTags)
@@ -6153,6 +7432,9 @@ func (m *NovelMutation) ClearField(name string) error {
 	case novel.FieldOutline:
 		m.ClearOutline()
 		return nil
+	case novel.FieldStylePrompt:
+		m.ClearStylePrompt()
+		return nil
 	case novel.FieldTags:
 		m.ClearTags()
 		return nil
@@ -6175,6 +7457,18 @@ func (m *NovelMutation) ResetField(name string) error {
 		return nil
 	case novel.FieldOutline:
 		m.ResetOutline()
+		return nil
+	case novel.FieldStylePrompt:
+		m.ResetStylePrompt()
+		return nil
+	case novel.FieldTotalPromptTokens:
+		m.ResetTotalPromptTokens()
+		return nil
+	case novel.FieldTotalCompletionTokens:
+		m.ResetTotalCompletionTokens()
+		return nil
+	case novel.FieldTotalTokens:
+		m.ResetTotalTokens()
 		return nil
 	case novel.FieldStatus:
 		m.ResetStatus()

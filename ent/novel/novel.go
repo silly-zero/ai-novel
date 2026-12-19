@@ -22,6 +22,14 @@ const (
 	FieldIdea = "idea"
 	// FieldOutline holds the string denoting the outline field in the database.
 	FieldOutline = "outline"
+	// FieldStylePrompt holds the string denoting the style_prompt field in the database.
+	FieldStylePrompt = "style_prompt"
+	// FieldTotalPromptTokens holds the string denoting the total_prompt_tokens field in the database.
+	FieldTotalPromptTokens = "total_prompt_tokens"
+	// FieldTotalCompletionTokens holds the string denoting the total_completion_tokens field in the database.
+	FieldTotalCompletionTokens = "total_completion_tokens"
+	// FieldTotalTokens holds the string denoting the total_tokens field in the database.
+	FieldTotalTokens = "total_tokens"
 	// FieldStatus holds the string denoting the status field in the database.
 	FieldStatus = "status"
 	// FieldTags holds the string denoting the tags field in the database.
@@ -59,6 +67,10 @@ var Columns = []string{
 	FieldDescription,
 	FieldIdea,
 	FieldOutline,
+	FieldStylePrompt,
+	FieldTotalPromptTokens,
+	FieldTotalCompletionTokens,
+	FieldTotalTokens,
 	FieldStatus,
 	FieldTags,
 	FieldCreatedAt,
@@ -76,6 +88,12 @@ func ValidColumn(column string) bool {
 }
 
 var (
+	// DefaultTotalPromptTokens holds the default value on creation for the "total_prompt_tokens" field.
+	DefaultTotalPromptTokens int
+	// DefaultTotalCompletionTokens holds the default value on creation for the "total_completion_tokens" field.
+	DefaultTotalCompletionTokens int
+	// DefaultTotalTokens holds the default value on creation for the "total_tokens" field.
+	DefaultTotalTokens int
 	// DefaultStatus holds the default value on creation for the "status" field.
 	DefaultStatus string
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
@@ -112,6 +130,26 @@ func ByIdea(opts ...sql.OrderTermOption) OrderOption {
 // ByOutline orders the results by the outline field.
 func ByOutline(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldOutline, opts...).ToFunc()
+}
+
+// ByStylePrompt orders the results by the style_prompt field.
+func ByStylePrompt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldStylePrompt, opts...).ToFunc()
+}
+
+// ByTotalPromptTokens orders the results by the total_prompt_tokens field.
+func ByTotalPromptTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTotalPromptTokens, opts...).ToFunc()
+}
+
+// ByTotalCompletionTokens orders the results by the total_completion_tokens field.
+func ByTotalCompletionTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTotalCompletionTokens, opts...).ToFunc()
+}
+
+// ByTotalTokens orders the results by the total_tokens field.
+func ByTotalTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTotalTokens, opts...).ToFunc()
 }
 
 // ByStatus orders the results by the status field.

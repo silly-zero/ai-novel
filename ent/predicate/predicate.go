@@ -18,6 +18,9 @@ type Character func(*sql.Selector)
 // CharacterStateVersion is the predicate function for characterstateversion builders.
 type CharacterStateVersion func(*sql.Selector)
 
+// GenerationRecord is the predicate function for generationrecord builders.
+type GenerationRecord func(*sql.Selector)
+
 // MemoryEntry is the predicate function for memoryentry builders.
 type MemoryEntry func(*sql.Selector)
 

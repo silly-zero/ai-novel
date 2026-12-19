@@ -3,6 +3,7 @@ package vectorstore
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"entgo.io/ent/dialect/sql"
@@ -160,6 +161,58 @@ func (s *EntVectorStore) ListForeshadows(
 		})
 	}
 	return entries, nil
+}
+
+// ListChapterSummaries 返回当前章之前、按章节序号从旧到新排列的 plot_summary 摘要。
+// 同一章可能有重复摘要（重生成/重试产生），只保留章节序号最大的那条（即该章最新的摘要）。
+func (s *EntVectorStore) ListChapterSummaries(
+	ctx context.Context,
+	novelID string,
+	beforeChapterIndex int,
+) ([]memory.ChapterSummary, error) {
+	rows, err := s.client.MemoryEntry.Query().
+		Where(
+			memoryentry.NovelID(novelID),
+			predicate.MemoryEntry(func(selector *sql.Selector) {
+				selector.Where(sql.P(func(builder *sql.Builder) {
+					builder.WriteString(fmt.Sprintf("%s->>'type' = ", selector.C(memoryentry.FieldMetadata))).Arg("plot_summary")
+				}))
+			}),
+		).
+		Order(
+			memoryentry.ByCreatedAt(sql.OrderAsc()),
+			memoryentry.ByID(sql.OrderAsc()),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query chapter summaries: %w", err)
+	}
+	latestByChapter := make(map[int]memory.ChapterSummary)
+	order := make([]int, 0, len(rows))
+	for _, row := range rows {
+		entry := &memory.MemoryEntry{Metadata: row.Metadata}
+		if beforeChapterIndex > 0 && !memoryEntryWithinChapterBoundary(entry, memory.SearchOptions{BeforeChapterIndex: beforeChapterIndex}) {
+			continue
+		}
+		chapterIndex, ok := memoryChapterIndex(row.Metadata["chapter_index"])
+		if !ok || chapterIndex <= 0 {
+			continue
+		}
+		content := strings.TrimSpace(row.Content)
+		if content == "" {
+			continue
+		}
+		if _, exists := latestByChapter[chapterIndex]; !exists {
+			order = append(order, chapterIndex)
+		}
+		latestByChapter[chapterIndex] = memory.ChapterSummary{ChapterIndex: chapterIndex, Content: content}
+	}
+	sort.Ints(order)
+	summaries := make([]memory.ChapterSummary, 0, len(order))
+	for _, chapterIndex := range order {
+		summaries = append(summaries, latestByChapter[chapterIndex])
+	}
+	return summaries, nil
 }
 
 func (s *EntVectorStore) Search(

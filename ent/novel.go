@@ -26,6 +26,14 @@ type Novel struct {
 	Idea string `json:"idea,omitempty"`
 	// Outline holds the value of the "outline" field.
 	Outline string `json:"outline,omitempty"`
+	// StylePrompt holds the value of the "style_prompt" field.
+	StylePrompt string `json:"style_prompt,omitempty"`
+	// TotalPromptTokens holds the value of the "total_prompt_tokens" field.
+	TotalPromptTokens int `json:"total_prompt_tokens,omitempty"`
+	// TotalCompletionTokens holds the value of the "total_completion_tokens" field.
+	TotalCompletionTokens int `json:"total_completion_tokens,omitempty"`
+	// TotalTokens holds the value of the "total_tokens" field.
+	TotalTokens int `json:"total_tokens,omitempty"`
 	// Status holds the value of the "status" field.
 	Status string `json:"status,omitempty"`
 	// Tags holds the value of the "tags" field.
@@ -76,9 +84,9 @@ func (*Novel) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case novel.FieldTags:
 			values[i] = new([]byte)
-		case novel.FieldID:
+		case novel.FieldID, novel.FieldTotalPromptTokens, novel.FieldTotalCompletionTokens, novel.FieldTotalTokens:
 			values[i] = new(sql.NullInt64)
-		case novel.FieldTitle, novel.FieldDescription, novel.FieldIdea, novel.FieldOutline, novel.FieldStatus:
+		case novel.FieldTitle, novel.FieldDescription, novel.FieldIdea, novel.FieldOutline, novel.FieldStylePrompt, novel.FieldStatus:
 			values[i] = new(sql.NullString)
 		case novel.FieldCreatedAt, novel.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
@@ -126,6 +134,30 @@ func (_m *Novel) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field outline", values[i])
 			} else if value.Valid {
 				_m.Outline = value.String
+			}
+		case novel.FieldStylePrompt:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field style_prompt", values[i])
+			} else if value.Valid {
+				_m.StylePrompt = value.String
+			}
+		case novel.FieldTotalPromptTokens:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field total_prompt_tokens", values[i])
+			} else if value.Valid {
+				_m.TotalPromptTokens = int(value.Int64)
+			}
+		case novel.FieldTotalCompletionTokens:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field total_completion_tokens", values[i])
+			} else if value.Valid {
+				_m.TotalCompletionTokens = int(value.Int64)
+			}
+		case novel.FieldTotalTokens:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field total_tokens", values[i])
+			} else if value.Valid {
+				_m.TotalTokens = int(value.Int64)
 			}
 		case novel.FieldStatus:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -210,6 +242,18 @@ func (_m *Novel) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("outline=")
 	builder.WriteString(_m.Outline)
+	builder.WriteString(", ")
+	builder.WriteString("style_prompt=")
+	builder.WriteString(_m.StylePrompt)
+	builder.WriteString(", ")
+	builder.WriteString("total_prompt_tokens=")
+	builder.WriteString(fmt.Sprintf("%v", _m.TotalPromptTokens))
+	builder.WriteString(", ")
+	builder.WriteString("total_completion_tokens=")
+	builder.WriteString(fmt.Sprintf("%v", _m.TotalCompletionTokens))
+	builder.WriteString(", ")
+	builder.WriteString("total_tokens=")
+	builder.WriteString(fmt.Sprintf("%v", _m.TotalTokens))
 	builder.WriteString(", ")
 	builder.WriteString("status=")
 	builder.WriteString(_m.Status)

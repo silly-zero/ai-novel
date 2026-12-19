@@ -72,6 +72,62 @@ func (_c *NovelCreate) SetNillableOutline(v *string) *NovelCreate {
 	return _c
 }
 
+// SetStylePrompt sets the "style_prompt" field.
+func (_c *NovelCreate) SetStylePrompt(v string) *NovelCreate {
+	_c.mutation.SetStylePrompt(v)
+	return _c
+}
+
+// SetNillableStylePrompt sets the "style_prompt" field if the given value is not nil.
+func (_c *NovelCreate) SetNillableStylePrompt(v *string) *NovelCreate {
+	if v != nil {
+		_c.SetStylePrompt(*v)
+	}
+	return _c
+}
+
+// SetTotalPromptTokens sets the "total_prompt_tokens" field.
+func (_c *NovelCreate) SetTotalPromptTokens(v int) *NovelCreate {
+	_c.mutation.SetTotalPromptTokens(v)
+	return _c
+}
+
+// SetNillableTotalPromptTokens sets the "total_prompt_tokens" field if the given value is not nil.
+func (_c *NovelCreate) SetNillableTotalPromptTokens(v *int) *NovelCreate {
+	if v != nil {
+		_c.SetTotalPromptTokens(*v)
+	}
+	return _c
+}
+
+// SetTotalCompletionTokens sets the "total_completion_tokens" field.
+func (_c *NovelCreate) SetTotalCompletionTokens(v int) *NovelCreate {
+	_c.mutation.SetTotalCompletionTokens(v)
+	return _c
+}
+
+// SetNillableTotalCompletionTokens sets the "total_completion_tokens" field if the given value is not nil.
+func (_c *NovelCreate) SetNillableTotalCompletionTokens(v *int) *NovelCreate {
+	if v != nil {
+		_c.SetTotalCompletionTokens(*v)
+	}
+	return _c
+}
+
+// SetTotalTokens sets the "total_tokens" field.
+func (_c *NovelCreate) SetTotalTokens(v int) *NovelCreate {
+	_c.mutation.SetTotalTokens(v)
+	return _c
+}
+
+// SetNillableTotalTokens sets the "total_tokens" field if the given value is not nil.
+func (_c *NovelCreate) SetNillableTotalTokens(v *int) *NovelCreate {
+	if v != nil {
+		_c.SetTotalTokens(*v)
+	}
+	return _c
+}
+
 // SetStatus sets the "status" field.
 func (_c *NovelCreate) SetStatus(v string) *NovelCreate {
 	_c.mutation.SetStatus(v)
@@ -185,6 +241,18 @@ func (_c *NovelCreate) ExecX(ctx context.Context) {
 
 // defaults sets the default values of the builder before save.
 func (_c *NovelCreate) defaults() {
+	if _, ok := _c.mutation.TotalPromptTokens(); !ok {
+		v := novel.DefaultTotalPromptTokens
+		_c.mutation.SetTotalPromptTokens(v)
+	}
+	if _, ok := _c.mutation.TotalCompletionTokens(); !ok {
+		v := novel.DefaultTotalCompletionTokens
+		_c.mutation.SetTotalCompletionTokens(v)
+	}
+	if _, ok := _c.mutation.TotalTokens(); !ok {
+		v := novel.DefaultTotalTokens
+		_c.mutation.SetTotalTokens(v)
+	}
 	if _, ok := _c.mutation.Status(); !ok {
 		v := novel.DefaultStatus
 		_c.mutation.SetStatus(v)
@@ -203,6 +271,15 @@ func (_c *NovelCreate) defaults() {
 func (_c *NovelCreate) check() error {
 	if _, ok := _c.mutation.Title(); !ok {
 		return &ValidationError{Name: "title", err: errors.New(`ent: missing required field "Novel.title"`)}
+	}
+	if _, ok := _c.mutation.TotalPromptTokens(); !ok {
+		return &ValidationError{Name: "total_prompt_tokens", err: errors.New(`ent: missing required field "Novel.total_prompt_tokens"`)}
+	}
+	if _, ok := _c.mutation.TotalCompletionTokens(); !ok {
+		return &ValidationError{Name: "total_completion_tokens", err: errors.New(`ent: missing required field "Novel.total_completion_tokens"`)}
+	}
+	if _, ok := _c.mutation.TotalTokens(); !ok {
+		return &ValidationError{Name: "total_tokens", err: errors.New(`ent: missing required field "Novel.total_tokens"`)}
 	}
 	if _, ok := _c.mutation.Status(); !ok {
 		return &ValidationError{Name: "status", err: errors.New(`ent: missing required field "Novel.status"`)}
@@ -255,6 +332,22 @@ func (_c *NovelCreate) createSpec() (*Novel, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Outline(); ok {
 		_spec.SetField(novel.FieldOutline, field.TypeString, value)
 		_node.Outline = value
+	}
+	if value, ok := _c.mutation.StylePrompt(); ok {
+		_spec.SetField(novel.FieldStylePrompt, field.TypeString, value)
+		_node.StylePrompt = value
+	}
+	if value, ok := _c.mutation.TotalPromptTokens(); ok {
+		_spec.SetField(novel.FieldTotalPromptTokens, field.TypeInt, value)
+		_node.TotalPromptTokens = value
+	}
+	if value, ok := _c.mutation.TotalCompletionTokens(); ok {
+		_spec.SetField(novel.FieldTotalCompletionTokens, field.TypeInt, value)
+		_node.TotalCompletionTokens = value
+	}
+	if value, ok := _c.mutation.TotalTokens(); ok {
+		_spec.SetField(novel.FieldTotalTokens, field.TypeInt, value)
+		_node.TotalTokens = value
 	}
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(novel.FieldStatus, field.TypeString, value)
@@ -419,6 +512,78 @@ func (u *NovelUpsert) UpdateOutline() *NovelUpsert {
 // ClearOutline clears the value of the "outline" field.
 func (u *NovelUpsert) ClearOutline() *NovelUpsert {
 	u.SetNull(novel.FieldOutline)
+	return u
+}
+
+// SetStylePrompt sets the "style_prompt" field.
+func (u *NovelUpsert) SetStylePrompt(v string) *NovelUpsert {
+	u.Set(novel.FieldStylePrompt, v)
+	return u
+}
+
+// UpdateStylePrompt sets the "style_prompt" field to the value that was provided on create.
+func (u *NovelUpsert) UpdateStylePrompt() *NovelUpsert {
+	u.SetExcluded(novel.FieldStylePrompt)
+	return u
+}
+
+// ClearStylePrompt clears the value of the "style_prompt" field.
+func (u *NovelUpsert) ClearStylePrompt() *NovelUpsert {
+	u.SetNull(novel.FieldStylePrompt)
+	return u
+}
+
+// SetTotalPromptTokens sets the "total_prompt_tokens" field.
+func (u *NovelUpsert) SetTotalPromptTokens(v int) *NovelUpsert {
+	u.Set(novel.FieldTotalPromptTokens, v)
+	return u
+}
+
+// UpdateTotalPromptTokens sets the "total_prompt_tokens" field to the value that was provided on create.
+func (u *NovelUpsert) UpdateTotalPromptTokens() *NovelUpsert {
+	u.SetExcluded(novel.FieldTotalPromptTokens)
+	return u
+}
+
+// AddTotalPromptTokens adds v to the "total_prompt_tokens" field.
+func (u *NovelUpsert) AddTotalPromptTokens(v int) *NovelUpsert {
+	u.Add(novel.FieldTotalPromptTokens, v)
+	return u
+}
+
+// SetTotalCompletionTokens sets the "total_completion_tokens" field.
+func (u *NovelUpsert) SetTotalCompletionTokens(v int) *NovelUpsert {
+	u.Set(novel.FieldTotalCompletionTokens, v)
+	return u
+}
+
+// UpdateTotalCompletionTokens sets the "total_completion_tokens" field to the value that was provided on create.
+func (u *NovelUpsert) UpdateTotalCompletionTokens() *NovelUpsert {
+	u.SetExcluded(novel.FieldTotalCompletionTokens)
+	return u
+}
+
+// AddTotalCompletionTokens adds v to the "total_completion_tokens" field.
+func (u *NovelUpsert) AddTotalCompletionTokens(v int) *NovelUpsert {
+	u.Add(novel.FieldTotalCompletionTokens, v)
+	return u
+}
+
+// SetTotalTokens sets the "total_tokens" field.
+func (u *NovelUpsert) SetTotalTokens(v int) *NovelUpsert {
+	u.Set(novel.FieldTotalTokens, v)
+	return u
+}
+
+// UpdateTotalTokens sets the "total_tokens" field to the value that was provided on create.
+func (u *NovelUpsert) UpdateTotalTokens() *NovelUpsert {
+	u.SetExcluded(novel.FieldTotalTokens)
+	return u
+}
+
+// AddTotalTokens adds v to the "total_tokens" field.
+func (u *NovelUpsert) AddTotalTokens(v int) *NovelUpsert {
+	u.Add(novel.FieldTotalTokens, v)
 	return u
 }
 
@@ -590,6 +755,90 @@ func (u *NovelUpsertOne) UpdateOutline() *NovelUpsertOne {
 func (u *NovelUpsertOne) ClearOutline() *NovelUpsertOne {
 	return u.Update(func(s *NovelUpsert) {
 		s.ClearOutline()
+	})
+}
+
+// SetStylePrompt sets the "style_prompt" field.
+func (u *NovelUpsertOne) SetStylePrompt(v string) *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.SetStylePrompt(v)
+	})
+}
+
+// UpdateStylePrompt sets the "style_prompt" field to the value that was provided on create.
+func (u *NovelUpsertOne) UpdateStylePrompt() *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.UpdateStylePrompt()
+	})
+}
+
+// ClearStylePrompt clears the value of the "style_prompt" field.
+func (u *NovelUpsertOne) ClearStylePrompt() *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.ClearStylePrompt()
+	})
+}
+
+// SetTotalPromptTokens sets the "total_prompt_tokens" field.
+func (u *NovelUpsertOne) SetTotalPromptTokens(v int) *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.SetTotalPromptTokens(v)
+	})
+}
+
+// AddTotalPromptTokens adds v to the "total_prompt_tokens" field.
+func (u *NovelUpsertOne) AddTotalPromptTokens(v int) *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.AddTotalPromptTokens(v)
+	})
+}
+
+// UpdateTotalPromptTokens sets the "total_prompt_tokens" field to the value that was provided on create.
+func (u *NovelUpsertOne) UpdateTotalPromptTokens() *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.UpdateTotalPromptTokens()
+	})
+}
+
+// SetTotalCompletionTokens sets the "total_completion_tokens" field.
+func (u *NovelUpsertOne) SetTotalCompletionTokens(v int) *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.SetTotalCompletionTokens(v)
+	})
+}
+
+// AddTotalCompletionTokens adds v to the "total_completion_tokens" field.
+func (u *NovelUpsertOne) AddTotalCompletionTokens(v int) *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.AddTotalCompletionTokens(v)
+	})
+}
+
+// UpdateTotalCompletionTokens sets the "total_completion_tokens" field to the value that was provided on create.
+func (u *NovelUpsertOne) UpdateTotalCompletionTokens() *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.UpdateTotalCompletionTokens()
+	})
+}
+
+// SetTotalTokens sets the "total_tokens" field.
+func (u *NovelUpsertOne) SetTotalTokens(v int) *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.SetTotalTokens(v)
+	})
+}
+
+// AddTotalTokens adds v to the "total_tokens" field.
+func (u *NovelUpsertOne) AddTotalTokens(v int) *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.AddTotalTokens(v)
+	})
+}
+
+// UpdateTotalTokens sets the "total_tokens" field to the value that was provided on create.
+func (u *NovelUpsertOne) UpdateTotalTokens() *NovelUpsertOne {
+	return u.Update(func(s *NovelUpsert) {
+		s.UpdateTotalTokens()
 	})
 }
 
@@ -934,6 +1183,90 @@ func (u *NovelUpsertBulk) UpdateOutline() *NovelUpsertBulk {
 func (u *NovelUpsertBulk) ClearOutline() *NovelUpsertBulk {
 	return u.Update(func(s *NovelUpsert) {
 		s.ClearOutline()
+	})
+}
+
+// SetStylePrompt sets the "style_prompt" field.
+func (u *NovelUpsertBulk) SetStylePrompt(v string) *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.SetStylePrompt(v)
+	})
+}
+
+// UpdateStylePrompt sets the "style_prompt" field to the value that was provided on create.
+func (u *NovelUpsertBulk) UpdateStylePrompt() *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.UpdateStylePrompt()
+	})
+}
+
+// ClearStylePrompt clears the value of the "style_prompt" field.
+func (u *NovelUpsertBulk) ClearStylePrompt() *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.ClearStylePrompt()
+	})
+}
+
+// SetTotalPromptTokens sets the "total_prompt_tokens" field.
+func (u *NovelUpsertBulk) SetTotalPromptTokens(v int) *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.SetTotalPromptTokens(v)
+	})
+}
+
+// AddTotalPromptTokens adds v to the "total_prompt_tokens" field.
+func (u *NovelUpsertBulk) AddTotalPromptTokens(v int) *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.AddTotalPromptTokens(v)
+	})
+}
+
+// UpdateTotalPromptTokens sets the "total_prompt_tokens" field to the value that was provided on create.
+func (u *NovelUpsertBulk) UpdateTotalPromptTokens() *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.UpdateTotalPromptTokens()
+	})
+}
+
+// SetTotalCompletionTokens sets the "total_completion_tokens" field.
+func (u *NovelUpsertBulk) SetTotalCompletionTokens(v int) *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.SetTotalCompletionTokens(v)
+	})
+}
+
+// AddTotalCompletionTokens adds v to the "total_completion_tokens" field.
+func (u *NovelUpsertBulk) AddTotalCompletionTokens(v int) *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.AddTotalCompletionTokens(v)
+	})
+}
+
+// UpdateTotalCompletionTokens sets the "total_completion_tokens" field to the value that was provided on create.
+func (u *NovelUpsertBulk) UpdateTotalCompletionTokens() *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.UpdateTotalCompletionTokens()
+	})
+}
+
+// SetTotalTokens sets the "total_tokens" field.
+func (u *NovelUpsertBulk) SetTotalTokens(v int) *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.SetTotalTokens(v)
+	})
+}
+
+// AddTotalTokens adds v to the "total_tokens" field.
+func (u *NovelUpsertBulk) AddTotalTokens(v int) *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.AddTotalTokens(v)
+	})
+}
+
+// UpdateTotalTokens sets the "total_tokens" field to the value that was provided on create.
+func (u *NovelUpsertBulk) UpdateTotalTokens() *NovelUpsertBulk {
+	return u.Update(func(s *NovelUpsert) {
+		s.UpdateTotalTokens()
 	})
 }
 

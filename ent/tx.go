@@ -20,6 +20,8 @@ type Tx struct {
 	Character *CharacterClient
 	// CharacterStateVersion is the client for interacting with the CharacterStateVersion builders.
 	CharacterStateVersion *CharacterStateVersionClient
+	// GenerationRecord is the client for interacting with the GenerationRecord builders.
+	GenerationRecord *GenerationRecordClient
 	// MemoryEntry is the client for interacting with the MemoryEntry builders.
 	MemoryEntry *MemoryEntryClient
 	// Novel is the client for interacting with the Novel builders.
@@ -169,6 +171,7 @@ func (tx *Tx) init() {
 	tx.ChapterDerivedTask = NewChapterDerivedTaskClient(tx.config)
 	tx.Character = NewCharacterClient(tx.config)
 	tx.CharacterStateVersion = NewCharacterStateVersionClient(tx.config)
+	tx.GenerationRecord = NewGenerationRecordClient(tx.config)
 	tx.MemoryEntry = NewMemoryEntryClient(tx.config)
 	tx.Novel = NewNovelClient(tx.config)
 	tx.OutlinePhase = NewOutlinePhaseClient(tx.config)

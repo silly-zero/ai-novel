@@ -57,6 +57,18 @@ func (f CharacterStateVersionFunc) Mutate(ctx context.Context, m ent.Mutation) (
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.CharacterStateVersionMutation", m)
 }
 
+// The GenerationRecordFunc type is an adapter to allow the use of ordinary
+// function as GenerationRecord mutator.
+type GenerationRecordFunc func(context.Context, *ent.GenerationRecordMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f GenerationRecordFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.GenerationRecordMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.GenerationRecordMutation", m)
+}
+
 // The MemoryEntryFunc type is an adapter to allow the use of ordinary
 // function as MemoryEntry mutator.
 type MemoryEntryFunc func(context.Context, *ent.MemoryEntryMutation) (ent.Value, error)

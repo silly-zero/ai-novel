@@ -105,6 +105,89 @@ func (_u *NovelUpdate) ClearOutline() *NovelUpdate {
 	return _u
 }
 
+// SetStylePrompt sets the "style_prompt" field.
+func (_u *NovelUpdate) SetStylePrompt(v string) *NovelUpdate {
+	_u.mutation.SetStylePrompt(v)
+	return _u
+}
+
+// SetNillableStylePrompt sets the "style_prompt" field if the given value is not nil.
+func (_u *NovelUpdate) SetNillableStylePrompt(v *string) *NovelUpdate {
+	if v != nil {
+		_u.SetStylePrompt(*v)
+	}
+	return _u
+}
+
+// ClearStylePrompt clears the value of the "style_prompt" field.
+func (_u *NovelUpdate) ClearStylePrompt() *NovelUpdate {
+	_u.mutation.ClearStylePrompt()
+	return _u
+}
+
+// SetTotalPromptTokens sets the "total_prompt_tokens" field.
+func (_u *NovelUpdate) SetTotalPromptTokens(v int) *NovelUpdate {
+	_u.mutation.ResetTotalPromptTokens()
+	_u.mutation.SetTotalPromptTokens(v)
+	return _u
+}
+
+// SetNillableTotalPromptTokens sets the "total_prompt_tokens" field if the given value is not nil.
+func (_u *NovelUpdate) SetNillableTotalPromptTokens(v *int) *NovelUpdate {
+	if v != nil {
+		_u.SetTotalPromptTokens(*v)
+	}
+	return _u
+}
+
+// AddTotalPromptTokens adds value to the "total_prompt_tokens" field.
+func (_u *NovelUpdate) AddTotalPromptTokens(v int) *NovelUpdate {
+	_u.mutation.AddTotalPromptTokens(v)
+	return _u
+}
+
+// SetTotalCompletionTokens sets the "total_completion_tokens" field.
+func (_u *NovelUpdate) SetTotalCompletionTokens(v int) *NovelUpdate {
+	_u.mutation.ResetTotalCompletionTokens()
+	_u.mutation.SetTotalCompletionTokens(v)
+	return _u
+}
+
+// SetNillableTotalCompletionTokens sets the "total_completion_tokens" field if the given value is not nil.
+func (_u *NovelUpdate) SetNillableTotalCompletionTokens(v *int) *NovelUpdate {
+	if v != nil {
+		_u.SetTotalCompletionTokens(*v)
+	}
+	return _u
+}
+
+// AddTotalCompletionTokens adds value to the "total_completion_tokens" field.
+func (_u *NovelUpdate) AddTotalCompletionTokens(v int) *NovelUpdate {
+	_u.mutation.AddTotalCompletionTokens(v)
+	return _u
+}
+
+// SetTotalTokens sets the "total_tokens" field.
+func (_u *NovelUpdate) SetTotalTokens(v int) *NovelUpdate {
+	_u.mutation.ResetTotalTokens()
+	_u.mutation.SetTotalTokens(v)
+	return _u
+}
+
+// SetNillableTotalTokens sets the "total_tokens" field if the given value is not nil.
+func (_u *NovelUpdate) SetNillableTotalTokens(v *int) *NovelUpdate {
+	if v != nil {
+		_u.SetTotalTokens(*v)
+	}
+	return _u
+}
+
+// AddTotalTokens adds value to the "total_tokens" field.
+func (_u *NovelUpdate) AddTotalTokens(v int) *NovelUpdate {
+	_u.mutation.AddTotalTokens(v)
+	return _u
+}
+
 // SetStatus sets the "status" field.
 func (_u *NovelUpdate) SetStatus(v string) *NovelUpdate {
 	_u.mutation.SetStatus(v)
@@ -299,6 +382,30 @@ func (_u *NovelUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.OutlineCleared() {
 		_spec.ClearField(novel.FieldOutline, field.TypeString)
+	}
+	if value, ok := _u.mutation.StylePrompt(); ok {
+		_spec.SetField(novel.FieldStylePrompt, field.TypeString, value)
+	}
+	if _u.mutation.StylePromptCleared() {
+		_spec.ClearField(novel.FieldStylePrompt, field.TypeString)
+	}
+	if value, ok := _u.mutation.TotalPromptTokens(); ok {
+		_spec.SetField(novel.FieldTotalPromptTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTotalPromptTokens(); ok {
+		_spec.AddField(novel.FieldTotalPromptTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.TotalCompletionTokens(); ok {
+		_spec.SetField(novel.FieldTotalCompletionTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTotalCompletionTokens(); ok {
+		_spec.AddField(novel.FieldTotalCompletionTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.TotalTokens(); ok {
+		_spec.SetField(novel.FieldTotalTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTotalTokens(); ok {
+		_spec.AddField(novel.FieldTotalTokens, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(novel.FieldStatus, field.TypeString, value)
@@ -501,6 +608,89 @@ func (_u *NovelUpdateOne) SetNillableOutline(v *string) *NovelUpdateOne {
 // ClearOutline clears the value of the "outline" field.
 func (_u *NovelUpdateOne) ClearOutline() *NovelUpdateOne {
 	_u.mutation.ClearOutline()
+	return _u
+}
+
+// SetStylePrompt sets the "style_prompt" field.
+func (_u *NovelUpdateOne) SetStylePrompt(v string) *NovelUpdateOne {
+	_u.mutation.SetStylePrompt(v)
+	return _u
+}
+
+// SetNillableStylePrompt sets the "style_prompt" field if the given value is not nil.
+func (_u *NovelUpdateOne) SetNillableStylePrompt(v *string) *NovelUpdateOne {
+	if v != nil {
+		_u.SetStylePrompt(*v)
+	}
+	return _u
+}
+
+// ClearStylePrompt clears the value of the "style_prompt" field.
+func (_u *NovelUpdateOne) ClearStylePrompt() *NovelUpdateOne {
+	_u.mutation.ClearStylePrompt()
+	return _u
+}
+
+// SetTotalPromptTokens sets the "total_prompt_tokens" field.
+func (_u *NovelUpdateOne) SetTotalPromptTokens(v int) *NovelUpdateOne {
+	_u.mutation.ResetTotalPromptTokens()
+	_u.mutation.SetTotalPromptTokens(v)
+	return _u
+}
+
+// SetNillableTotalPromptTokens sets the "total_prompt_tokens" field if the given value is not nil.
+func (_u *NovelUpdateOne) SetNillableTotalPromptTokens(v *int) *NovelUpdateOne {
+	if v != nil {
+		_u.SetTotalPromptTokens(*v)
+	}
+	return _u
+}
+
+// AddTotalPromptTokens adds value to the "total_prompt_tokens" field.
+func (_u *NovelUpdateOne) AddTotalPromptTokens(v int) *NovelUpdateOne {
+	_u.mutation.AddTotalPromptTokens(v)
+	return _u
+}
+
+// SetTotalCompletionTokens sets the "total_completion_tokens" field.
+func (_u *NovelUpdateOne) SetTotalCompletionTokens(v int) *NovelUpdateOne {
+	_u.mutation.ResetTotalCompletionTokens()
+	_u.mutation.SetTotalCompletionTokens(v)
+	return _u
+}
+
+// SetNillableTotalCompletionTokens sets the "total_completion_tokens" field if the given value is not nil.
+func (_u *NovelUpdateOne) SetNillableTotalCompletionTokens(v *int) *NovelUpdateOne {
+	if v != nil {
+		_u.SetTotalCompletionTokens(*v)
+	}
+	return _u
+}
+
+// AddTotalCompletionTokens adds value to the "total_completion_tokens" field.
+func (_u *NovelUpdateOne) AddTotalCompletionTokens(v int) *NovelUpdateOne {
+	_u.mutation.AddTotalCompletionTokens(v)
+	return _u
+}
+
+// SetTotalTokens sets the "total_tokens" field.
+func (_u *NovelUpdateOne) SetTotalTokens(v int) *NovelUpdateOne {
+	_u.mutation.ResetTotalTokens()
+	_u.mutation.SetTotalTokens(v)
+	return _u
+}
+
+// SetNillableTotalTokens sets the "total_tokens" field if the given value is not nil.
+func (_u *NovelUpdateOne) SetNillableTotalTokens(v *int) *NovelUpdateOne {
+	if v != nil {
+		_u.SetTotalTokens(*v)
+	}
+	return _u
+}
+
+// AddTotalTokens adds value to the "total_tokens" field.
+func (_u *NovelUpdateOne) AddTotalTokens(v int) *NovelUpdateOne {
+	_u.mutation.AddTotalTokens(v)
 	return _u
 }
 
@@ -728,6 +918,30 @@ func (_u *NovelUpdateOne) sqlSave(ctx context.Context) (_node *Novel, err error)
 	}
 	if _u.mutation.OutlineCleared() {
 		_spec.ClearField(novel.FieldOutline, field.TypeString)
+	}
+	if value, ok := _u.mutation.StylePrompt(); ok {
+		_spec.SetField(novel.FieldStylePrompt, field.TypeString, value)
+	}
+	if _u.mutation.StylePromptCleared() {
+		_spec.ClearField(novel.FieldStylePrompt, field.TypeString)
+	}
+	if value, ok := _u.mutation.TotalPromptTokens(); ok {
+		_spec.SetField(novel.FieldTotalPromptTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTotalPromptTokens(); ok {
+		_spec.AddField(novel.FieldTotalPromptTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.TotalCompletionTokens(); ok {
+		_spec.SetField(novel.FieldTotalCompletionTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTotalCompletionTokens(); ok {
+		_spec.AddField(novel.FieldTotalCompletionTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.TotalTokens(); ok {
+		_spec.SetField(novel.FieldTotalTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedTotalTokens(); ok {
+		_spec.AddField(novel.FieldTotalTokens, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(novel.FieldStatus, field.TypeString, value)

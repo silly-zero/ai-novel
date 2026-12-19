@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ai-novel/studio/ent"
 	"github.com/ai-novel/studio/internal/application/workflows"
 	"github.com/ai-novel/studio/internal/domain/agents"
 	modeldomain "github.com/ai-novel/studio/internal/domain/model"
@@ -316,6 +317,58 @@ func publicGenerationError(err error) (string, string) {
 		}
 	}
 	return "generation_failed", "生成失败，请重试"
+}
+
+// recordNovelUsage 把一次生成/改写的 token 用量累加到小说级统计，用于展示成本。
+// 失败不阻断生成终态，只记录诊断日志。
+func (s *Server) recordNovelUsage(ctx context.Context, novelID int, usage *modeldomain.TokenUsage) {
+	if s == nil || s.db == nil || usage == nil || novelID <= 0 {
+		return
+	}
+	if usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	upd := s.db.Novel.UpdateOneID(novelID)
+	if usage.PromptTokens > 0 {
+		upd.AddTotalPromptTokens(usage.PromptTokens)
+	}
+	if usage.CompletionTokens > 0 {
+		upd.AddTotalCompletionTokens(usage.CompletionTokens)
+	}
+	if usage.TotalTokens > 0 {
+		upd.AddTotalTokens(usage.TotalTokens)
+	}
+	if _, err := upd.Save(writeCtx); err != nil && !ent.IsNotFound(err) {
+		log.Printf("[Usage] failed to record novel token usage: novel_id=%d err=%v", novelID, err)
+	}
+}
+
+// recordGenerationHistory 把一次生成/改写的终态写入生成历史表，供工作台展示最近失败原因。
+// 尽力而为：失败只记录日志，不阻断生成流程。
+func (s *Server) recordGenerationHistory(ctx context.Context, novelID int, kind string, result generationResult) {
+	if s == nil || s.db == nil || novelID <= 0 || result.GenerationID == "" {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	create := s.db.GenerationRecord.Create().
+		SetNovelID(strconv.Itoa(novelID)).
+		SetGenerationID(result.GenerationID).
+		SetKind(kind).
+		SetStatus(string(result.Status)).
+		SetMessage(result.Message).
+		SetErrorCode(result.ErrorCode)
+	if result.Usage != nil {
+		create.
+			SetPromptTokens(result.Usage.PromptTokens).
+			SetCompletionTokens(result.Usage.CompletionTokens).
+			SetTotalTokens(result.Usage.TotalTokens)
+	}
+	if _, err := create.Save(writeCtx); err != nil {
+		log.Printf("[Generation] failed to record generation history: novel_id=%d generation_id=%s err=%v", novelID, result.GenerationID, err)
+	}
 }
 
 // usageSnapshot 把记录器的累计用量转成可序列化结果；全为 0（未上报 usage）时返回 nil，避免无意义的字段。
