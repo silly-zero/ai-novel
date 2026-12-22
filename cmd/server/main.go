@@ -131,10 +131,11 @@ func run() error {
 
 	embeddingConfig := cfg.LLM.Embedding
 	embedder, err := llm.NewOpenAIEmbedder(startupCtx, llm.EmbeddingConfig{
-		APIKey:  embeddingConfig.APIKey,
-		BaseURL: embeddingConfig.BaseURL,
-		Model:   embeddingConfig.Model,
-		Timeout: embeddingConfig.Timeout,
+		APIKey:    embeddingConfig.APIKey,
+		BaseURL:   embeddingConfig.BaseURL,
+		Model:     embeddingConfig.Model,
+		BatchSize: embeddingConfig.BatchSize,
+		Timeout:   embeddingConfig.Timeout,
 	})
 	if err != nil {
 		return fmt.Errorf("初始化 Embedder 失败: %w", err)

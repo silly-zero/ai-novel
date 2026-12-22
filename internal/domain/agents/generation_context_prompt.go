@@ -7,7 +7,7 @@ import (
 
 func generationContextPrompt(state *GenerationState) string {
 	idea := generationPromptValue(state.Idea)
-	fullOutline := generationPromptValue(state.FullOutline)
+	fullOutline := generationOutlinePrompt(state.FullOutline, state.ChapterIndex)
 	outline := generationPromptValue(state.Outline)
 	sceneCard := generationPromptValue(state.SceneCard)
 	background := generationPromptValue(state.Context)
@@ -40,4 +40,76 @@ func generationPromptValue(value string) string {
 		return value
 	}
 	return "（未提供）"
+}
+
+// generationOutlinePrompt 把全书大纲裁剪为“当前阶段及相邻阶段”，而不是整篇注入 Writer/Reviewer。
+// 长篇小说的大纲会越来越长，整篇注入会稀释当前章节契约与接力状态，并持续增加 token 成本。
+// 非阶段式大纲（人工编写的逐章大纲或短大纲）保持原样，不做裁剪。
+func generationOutlinePrompt(fullOutline string, chapterIndex int) string {
+	trimmed := strings.TrimSpace(fullOutline)
+	if trimmed == "" {
+		return "（未提供）"
+	}
+	phases := parsePhaseOutline(trimmed)
+	if len(phases) < 2 {
+		return trimmed
+	}
+	// 找到当前章所属的阶段；找不到时保留全文（可能是精确逐章大纲与阶段大纲混排）。
+	current := -1
+	for index := range phases {
+		if phaseCoversChapter(phases, index, chapterIndex) {
+			current = index
+			break
+		}
+	}
+	if current < 0 {
+		return trimmed
+	}
+	start := current - 1
+	if start < 0 {
+		start = 0
+	}
+	end := current + 1
+	if end >= len(phases) {
+		end = len(phases) - 1
+	}
+	blocks := make([]string, 0, end-start+1)
+	for index := start; index <= end; index++ {
+		blocks = append(blocks, formatPhaseOutlineEntry(phases[index], index+1))
+	}
+	header := "（以下仅摘录当前阶段及相邻阶段；其余阶段已省略）\n"
+	return header + strings.Join(blocks, "\n\n")
+}
+
+// phaseCoversChapter 判断阶段 index 的参考章节范围是否包含 chapterIndex。
+// 没有参考章节时按事件数顺序估算章节区间（与 currentMainlineEventBeat 的估算一致）。
+func phaseCoversChapter(phases []phaseOutlineEntry, index, chapterIndex int) bool {
+	if chapterIndex <= 0 || index < 0 || index >= len(phases) {
+		return false
+	}
+	phase := phases[index]
+	start, end := phase.referenceStart, phase.referenceEnd
+	if start <= 0 || end < start {
+		start = 1
+		for previous := 0; previous < index; previous++ {
+			start += len(phases[previous].events)
+		}
+		end = start + len(phase.events) - 1
+	}
+	return chapterIndex >= start && chapterIndex <= end
+}
+
+// formatPhaseOutlineEntry 把单个阶段还原为与 formatOutlinePlan 相同的可读文本。
+func formatPhaseOutlineEntry(phase phaseOutlineEntry, ordinal int) string {
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "阶段%d｜%s\n", ordinal, strings.TrimSpace(phase.title))
+	if phase.referenceStart > 0 && phase.referenceEnd >= phase.referenceStart {
+		fmt.Fprintf(&builder, "参考章节：%d-%d\n", phase.referenceStart, phase.referenceEnd)
+	}
+	fmt.Fprintf(&builder, "阶段目标：%s\n事件链：\n", strings.TrimSpace(phase.goal))
+	for eventIndex, event := range phase.events {
+		fmt.Fprintf(&builder, "%d. %s\n", eventIndex+1, strings.TrimSpace(event))
+	}
+	fmt.Fprintf(&builder, "因果牵引：%s\n阶段终点：%s", strings.TrimSpace(phase.causalHook), strings.TrimSpace(phase.endState))
+	return builder.String()
 }

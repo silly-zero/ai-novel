@@ -84,6 +84,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 	streamChan := make(chan agents.GenerationStreamEvent)
 	previousContinuity := firstTarget.PreviousContinuity
 	previousChapterTail := firstTarget.PreviousChapterTail
+	recentChapterTexts := append([]string(nil), firstTarget.RecentChapterTexts...)
 	chapters := make([]string, 0, chapterCount)
 	savedTargets := make([]*generationChapterTarget, 0, chapterCount)
 	// partialErr 记录批次中途失败的原因：已完成的章节仍会落库，避免整批作废。
@@ -165,6 +166,7 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 			ManualContext:       request.ManualContext,
 			PreviousContinuity:  previousContinuity,
 			PreviousChapterTail: previousChapterTail,
+			RecentChapterTexts:  append([]string(nil), recentChapterTexts...),
 			MainlineBeat:        agents.CurrentMainlineEventBeat(outline, segmentTarget.Order),
 			EventChapterCount:   chapterCount,
 			EventSegmentIndex:   index + 1,
@@ -277,6 +279,11 @@ func (s *Server) HandleGenerateEvent(w http.ResponseWriter, r *http.Request, req
 		}
 		previousContinuity = agents.DeriveBatchContinuity(chapters[len(chapters)-1])
 		previousChapterTail = lastRunes(chapters[len(chapters)-1], maxPreviousChapterTailRunes)
+		// 连续批次内已生成的段落同样纳入后续段的跨章重复检测窗口。
+		recentChapterTexts = append(recentChapterTexts, chapters[len(chapters)-1])
+		if len(recentChapterTexts) > maxRecentChapterTexts {
+			recentChapterTexts = recentChapterTexts[len(recentChapterTexts)-maxRecentChapterTexts:]
+		}
 	}
 
 	// 批次中途失败时，若已有完成章节则只保存这些章节，并以部分成功的终态告知前端。
@@ -410,6 +417,7 @@ func prepareBatchContext(
 		ManualContext:       manualContext,
 		PreviousContinuity:  target.PreviousContinuity,
 		PreviousChapterTail: target.PreviousChapterTail,
+		RecentChapterTexts:  append([]string(nil), target.RecentChapterTexts...),
 		EventChapterCount:   chapterCount,
 		EventSegmentIndex:   1,
 	}

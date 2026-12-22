@@ -1352,6 +1352,23 @@ func chapterTitle(index int) string {
 	return fmt.Sprintf("第%d章", index)
 }
 
+// chapterNumberPrefixPattern 匹配标题开头的“第N章”（阿拉伯或中文数字），用于避免重复补章节序号。
+var chapterNumberPrefixPattern = regexp.MustCompile(`^第\s*[0-9０-９零〇一二三四五六七八九十百两]+\s*章`)
+
+// formatChapterTitle 把章节标题格式化为“第N章 · 标题”，与前端 formatChapterTitle 保持一致：
+// 默认标题（空或“第N章”）显示为“第N章”；自定义/模型标题前补章节序号，除非标题已含“第N章”。
+func formatChapterTitle(order int, title string) string {
+	defaultTitle := chapterTitle(order)
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" || trimmed == defaultTitle {
+		return defaultTitle
+	}
+	if chapterNumberPrefixPattern.MatchString(trimmed) {
+		return trimmed
+	}
+	return defaultTitle + " · " + trimmed
+}
+
 type CancelGenerationRequest struct {
 	GenerationID string `json:"generation_id"`
 }
@@ -1477,6 +1494,8 @@ type generationResult struct {
 	ChapterID    string           `json:"chapter_id,omitempty"`
 	ChapterIDs   []string         `json:"chapter_ids,omitempty"`
 	Persisted    bool             `json:"persisted,omitempty"`
+	// ReviewWarning 在审查重试耗尽但仍保存正文时携带面向用户的提示（非空表示“已保存但未通过最终审查”）。
+	ReviewWarning string `json:"review_warning,omitempty"`
 	// Text 仅用于局部改写接口：终态携带完整替换文本，便于客户端在流中断时也能兜底。
 	Text  string                  `json:"text,omitempty"`
 	Usage *modeldomain.TokenUsage `json:"usage,omitempty"`
@@ -1712,6 +1731,12 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			}
 			return chapterTarget.PreviousChapterTail
 		}(),
+		RecentChapterTexts: func() []string {
+			if chapterTarget == nil {
+				return nil
+			}
+			return append([]string(nil), chapterTarget.RecentChapterTexts...)
+		}(),
 	}
 
 	logGenerationDiagnostic(generationID, "context_preparation", "started", "", nil)
@@ -1802,6 +1827,9 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			logGenerationDiagnostic(generationID, failedStage, "error", result.ErrorCode, runErr)
 		} else if result.Status == generationStatusCancelled {
 			logGenerationDiagnostic(generationID, failedStage, "cancelled", result.ErrorCode, runErr)
+		} else if finalState != nil && finalState.ReviewDegraded {
+			// 审查结构化协议失败被软通过：正文未真正经过质量审查，记录一条降级诊断便于排查。
+			logReviewDegraded(generationID)
 		}
 
 		if result.Status == generationStatusSuccess && persist {
@@ -1840,6 +1868,14 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 				if len(ids) > 1 {
 					result.ChapterIDs = ids
 					result.Message = fmt.Sprintf("因篇幅较长已自动拆为 %d 章", len(ids))
+				}
+				// 审查重试耗尽但仍保存：保留面向用户的问题提示，不覆盖已有的拆章说明，而是拼接在后面。
+				if result.ReviewWarning != "" {
+					if result.Message != "" {
+						result.Message += "；" + result.ReviewWarning
+					} else {
+						result.Message = result.ReviewWarning
+					}
 				}
 				for index, chapterID := range chapterIDs {
 					chapterState := finalState

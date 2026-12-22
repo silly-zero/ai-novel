@@ -47,8 +47,11 @@ type ContinuityPacket struct {
 	LastBeat   string   `json:"last_beat"`
 	OpenLoops  []string `json:"open_loops"`
 	NextAction string   `json:"next_action"`
+	// Title 是模型为本章拟定的短标题（可选）；缺失时章节沿用默认“第N章”。
+	Title string `json:"title,omitempty"`
 }
 
+// IsEmpty 只判断接力字段是否齐全；Title 是可选的展示信息，不参与“是否有接力状态”的判定。
 func (p ContinuityPacket) IsEmpty() bool {
 	return p.LastBeat == "" && len(p.OpenLoops) == 0 && p.NextAction == ""
 }
@@ -145,6 +148,7 @@ type GenerationState struct {
 	Context                    string                       // 图书管理员检索出的背景资料 (角色设定、前情提要)
 	PreviousContinuity         ContinuityPacket             // 上一章的结构化接力状态
 	PreviousChapterTail        string                       // 上一章或上一段的结尾原文，仅用于本次生成提示
+	RecentChapterTexts         []string                     // 最近若干章（含上一章）的正文片段，用于跨章重复检测
 	Draft                      string                       // 主笔生成的草稿
 	OutputTruncated            bool                         // 主笔输出因 max_tokens 被截断，Draft 可能不完整
 	Continuation               bool                         // 本次 Writer 调用为续写模式：从 Draft 截断处继续写，而不是重写
@@ -154,6 +158,7 @@ type GenerationState struct {
 	ContinuityExtractionFailed bool                         `json:"-"` // 本次接力提取失败，允许保存正文但不提供接力包
 	DerivedDegradedReason      string                       `json:"-"` // 派生处理完成但降级（如结构化抽取失败）的原因
 	ReviewFailureArea          string                       `json:"-"` // Reviewer 最终质量失败的固定安全区域
+	ReviewDegraded             bool                         `json:"-"` // Reviewer 结构化协议失败，本次审查被软通过（正文未真正经过质量审查）
 	SaveEligible               bool                         `json:"-"` // 质量重试耗尽后允许基础校验通过的正文保存
 	RetryCount                 int                          // 重试次数
 	IsApproved                 bool                         // 是否通过审查

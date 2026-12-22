@@ -145,6 +145,7 @@ var generationDiagnosticReviewAreas = map[string]bool{
 	"contract_must_not_happen":       true,
 	"canon_conflict":                 true,
 	"mainline_next_early_completion": true,
+	"cross_chapter_repeat":           true,
 }
 
 type safeGenerationDiagnosticCoder interface {
@@ -231,6 +232,15 @@ func logGenerationDiagnostic(
 		fields += " review_area=" + reviewArea
 	}
 	log.Print(fields)
+}
+
+// logReviewDegraded 记录一次“审查结构化协议失败被软通过”的降级事件：
+// 正文已按通过处理，但实际没有经过模型质量审查，便于事后排查生成质量波动。
+func logReviewDegraded(generationID string) {
+	log.Printf(
+		"[Generation] generation_id=%s stage=chapter_generation status=success review_degraded=true",
+		sanitizeGenerationDiagnosticID(generationID),
+	)
 }
 
 func sanitizeGenerationDiagnosticID(generationID string) string {
@@ -358,7 +368,7 @@ func (s *Server) recordGenerationHistory(ctx context.Context, novelID int, kind 
 		SetGenerationID(result.GenerationID).
 		SetKind(kind).
 		SetStatus(string(result.Status)).
-		SetMessage(result.Message).
+		SetMessage(historyMessage(result)).
 		SetErrorCode(result.ErrorCode)
 	if result.Usage != nil {
 		create.
@@ -369,6 +379,21 @@ func (s *Server) recordGenerationHistory(ctx context.Context, novelID int, kind 
 	if _, err := create.Save(writeCtx); err != nil {
 		log.Printf("[Generation] failed to record generation history: novel_id=%d generation_id=%s err=%v", novelID, result.GenerationID, err)
 	}
+}
+
+// historyMessage 把终态 message 与审查提示合并成写入生成历史的简短说明：
+// 成功且通过审查的记录保持“生成完成”，审查未通过但仍保存的记录保留提示，便于事后排查。
+func historyMessage(result generationResult) string {
+	if result.ReviewWarning != "" {
+		if result.Message != "" && result.Message != result.ReviewWarning {
+			return result.Message
+		}
+		return result.ReviewWarning
+	}
+	if result.Status == generationStatusSuccess {
+		return "生成完成"
+	}
+	return result.Message
 }
 
 // usageSnapshot 把记录器的累计用量转成可序列化结果；全为 0（未上报 usage）时返回 nil，避免无意义的字段。
@@ -407,10 +432,53 @@ func classifyGenerationResult(
 	case finalState == nil:
 		return generationResult{GenerationID: generationID, Status: generationStatusError, Message: "生成失败，请重试", ErrorCode: "generation_failed"}
 	default:
-		return generationResult{
+		result := generationResult{
 			GenerationID: generationID,
 			Status:       generationStatusSuccess,
 			Message:      "生成完成",
 		}
+		if reviewWarning := reviewExhaustedWarning(finalState); reviewWarning != "" {
+			result.Message = reviewWarning
+			result.ReviewWarning = reviewWarning
+		}
+		return result
+	}
+}
+
+// reviewExhaustedWarning 在审查重试耗尽但仍保存正文时，生成一条面向用户的提示，
+// 说明正文已保存但没有通过最终审查、问题区域在哪里，便于用户前往编辑页人工检查。
+// 不暴露审查员的原始 critique（可能包含正文内容或模型输出），只使用固定的安全区域描述。
+func reviewExhaustedWarning(state *agents.GenerationState) string {
+	if state == nil || !state.SaveEligible || state.IsApproved {
+		return ""
+	}
+	area := reviewAreaLabel(state.ReviewFailureArea)
+	if area == "" {
+		return "正文已保存，但未通过最终审查，建议人工检查"
+	}
+	return "正文已保存，但未通过最终审查（" + area + "），建议人工检查"
+}
+
+// reviewAreaLabel 把固定的安全区域码转换为用户可读的简短描述。
+func reviewAreaLabel(area string) string {
+	switch area {
+	case "contract_goal":
+		return "未达到本章目标"
+	case "contract_must_happen":
+		return "缺少必须发生的情节"
+	case "contract_end_state":
+		return "章尾状态不符"
+	case "contract_must_not_happen":
+		return "出现禁止发生的情节"
+	case "mainline_current_event":
+		return "未推进本章主线事件"
+	case "mainline_next_early_completion":
+		return "提前完成了下一章事件"
+	case "canon_conflict":
+		return "与角色/世界账本冲突"
+	case "cross_chapter_repeat":
+		return "与最近章节大段重复"
+	default:
+		return ""
 	}
 }

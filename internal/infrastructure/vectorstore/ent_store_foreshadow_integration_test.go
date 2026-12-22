@@ -69,3 +69,70 @@ func TestEntVectorStoreListForeshadowsFiltersByChapterAndStatus(t *testing.T) {
 		t.Fatal("foreshadow from chapter 6 leaked into chapter 6 boundary")
 	}
 }
+
+func TestEntVectorStoreResolveForeshadowsMarksResolvedAndSkipsUnknown(t *testing.T) {
+	dsn := os.Getenv("AI_NOVEL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("AI_NOVEL_TEST_POSTGRES_DSN is not set")
+	}
+	client, err := ent.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	if err := client.Schema.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	novelID := fmt.Sprintf("foreshadow-resolve-test-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = client.MemoryEntry.Delete().Where(memoryentry.NovelID(novelID)).Exec(context.Background())
+	})
+	openRow, err := client.MemoryEntry.Create().
+		SetNovelID(novelID).
+		SetContent("第2章埋下的伏笔").
+		SetEmbedding([]float32{1}).
+		SetMetadata(map[string]any{"type": "foreshadow", "chapter_index": float64(2), "chapter_status": "Draft"}).
+		Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRow, err := client.MemoryEntry.Create().
+		SetNovelID(novelID).
+		SetContent("第3章埋下的伏笔").
+		SetEmbedding([]float32{1}).
+		SetMetadata(map[string]any{"type": "foreshadow", "chapter_index": float64(3), "chapter_status": "Draft"}).
+		Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewEntVectorStore(client)
+	if err := store.ResolveForeshadows(ctx, novelID, []memory.ForeshadowResolution{
+		{ID: fmt.Sprintf("%d", openRow.ID), ResolvedChapter: 6, ChapterID: "606"},
+		{ID: "999999", ResolvedChapter: 6},
+	}); err != nil {
+		t.Fatalf("ResolveForeshadows returned error: %v", err)
+	}
+
+	resolvedRow, err := client.MemoryEntry.Get(ctx, openRow.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolvedRow.Metadata["foreshadow_status"] != memory.ForeshadowStatusResolved {
+		t.Fatalf("metadata = %#v, want foreshadow_status resolved", resolvedRow.Metadata)
+	}
+	if resolvedRow.Metadata["foreshadow_resolved_chapter"] != float64(6) {
+		t.Fatalf("resolved chapter = %#v, want 6", resolvedRow.Metadata["foreshadow_resolved_chapter"])
+	}
+	if resolvedRow.Metadata["foreshadow_resolved_chapter_id"] != "606" {
+		t.Fatalf("resolved chapter id = %#v, want 606", resolvedRow.Metadata["foreshadow_resolved_chapter_id"])
+	}
+	untouchedRow, err := client.MemoryEntry.Get(ctx, otherRow.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := untouchedRow.Metadata["foreshadow_status"]; has {
+		t.Fatalf("unrelated foreshadow was modified: %#v", untouchedRow.Metadata)
+	}
+}

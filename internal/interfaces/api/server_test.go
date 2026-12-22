@@ -1843,7 +1843,9 @@ func TestPrepareNewGenerationChapterAttachesPreviousContinuity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(events, ",") != "lock,target,lookup,lookup" || target.ID != 0 || !target.isNew || target.Order != 3 || target.PreviousContinuity.LastBeat != "结尾" {
+	// lock → target lookup → preparePreviousContinuity lookup（取接力包）→ 取上一章结尾 lookup
+	// → recentChapterContents 为跨章重复检测回看最近章节（order 1, 2）。
+	if strings.Join(events, ",") != "lock,target,lookup,lookup,lookup,lookup" || target.ID != 0 || !target.isNew || target.Order != 3 || target.PreviousContinuity.LastBeat != "结尾" {
 		t.Fatalf("events = %v, target = %#v", events, target)
 	}
 }
@@ -3552,5 +3554,90 @@ func TestHandleGenerateChapterTerminalOmitsUsageWhenUnreported(t *testing.T) {
 
 	if strings.Contains(recorder.Body.String(), `"usage"`) {
 		t.Fatalf("terminal included empty usage: %s", recorder.Body.String())
+	}
+}
+
+func TestClassifyGenerationResultSurfacesReviewWarningForExhaustedDraft(t *testing.T) {
+	result := classifyGenerationResult(
+		"generation-1",
+		nil,
+		nil,
+		&agents.GenerationState{
+			Draft:             "完整正文",
+			SaveEligible:      true,
+			IsApproved:        false,
+			ReviewFailureArea: "contract_goal",
+		},
+	)
+	if result.Status != generationStatusSuccess {
+		t.Fatalf("status = %s, want success", result.Status)
+	}
+	if result.ReviewWarning != "正文已保存，但未通过最终审查（未达到本章目标），建议人工检查" {
+		t.Fatalf("review warning = %q", result.ReviewWarning)
+	}
+	if result.Message != result.ReviewWarning {
+		t.Fatalf("message = %q, want review warning", result.Message)
+	}
+}
+
+func TestClassifyGenerationResultHasNoReviewWarningWhenApproved(t *testing.T) {
+	result := classifyGenerationResult(
+		"generation-1",
+		nil,
+		nil,
+		&agents.GenerationState{Draft: "完整正文", IsApproved: true},
+	)
+	if result.ReviewWarning != "" || result.Message != "生成完成" {
+		t.Fatalf("result = %#v", result)
+	}
+}
+
+func TestReviewExhaustedWarningUsesSafeAreaLabelOnly(t *testing.T) {
+	for area, want := range map[string]string{
+		"contract_goal":                  "未达到本章目标",
+		"contract_must_happen":           "缺少必须发生的情节",
+		"contract_end_state":             "章尾状态不符",
+		"contract_must_not_happen":       "出现禁止发生的情节",
+		"mainline_current_event":         "未推进本章主线事件",
+		"mainline_next_early_completion": "提前完成了下一章事件",
+		"canon_conflict":                 "与角色/世界账本冲突",
+	} {
+		got := reviewExhaustedWarning(&agents.GenerationState{
+			Draft:             "正文",
+			SaveEligible:      true,
+			ReviewFailureArea: area,
+		})
+		if !strings.Contains(got, want) {
+			t.Fatalf("area %q warning = %q, want contain %q", area, got, want)
+		}
+	}
+	if got := reviewExhaustedWarning(&agents.GenerationState{
+		Draft:             "正文",
+		SaveEligible:      true,
+		ReviewFailureArea: "CANARY_AREA",
+	}); strings.Contains(got, "CANARY_AREA") || got == "" {
+		t.Fatalf("unknown area warning leaked raw area: %q", got)
+	}
+}
+
+func TestGeneratedChapterTitleOnlyAppliesToPlaceholderTitles(t *testing.T) {
+	state := &agents.GenerationState{Continuity: agents.ContinuityPacket{Title: "密门之后"}}
+	// 空标题或默认“第N章”占位：采用模型标题。
+	if got := generatedChapterTitle(state, 3, ""); got != "密门之后" {
+		t.Fatalf("empty title = %q, want 密门之后", got)
+	}
+	if got := generatedChapterTitle(state, 3, "第3章"); got != "密门之后" {
+		t.Fatalf("placeholder title = %q, want 密门之后", got)
+	}
+	// 用户手工改过的标题：不覆盖。
+	if got := generatedChapterTitle(state, 3, "我改的标题"); got != "" {
+		t.Fatalf("custom title = %q, want no override", got)
+	}
+	// 没有生成标题：不改。
+	if got := generatedChapterTitle(&agents.GenerationState{}, 3, "第3章"); got != "" {
+		t.Fatalf("missing generated title = %q, want empty", got)
+	}
+	if got := generatedChapterTitle(nil, 3, "第3章"); got != "" {
+		t.Fatalf("nil state = %q, want empty", got)
 	}
 }

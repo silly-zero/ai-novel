@@ -713,7 +713,6 @@ func TestLibrarianDoesNotAddEntitiesFromFutureOrNegativeFields(t *testing.T) {
 			MustNotHappen: []string{"苏青进入祭坛"},
 		},
 		MainlineBeat: MainlineEventBeat{CurrentEvent: "检查石门", NextEvent: "苏青抵达祭坛"},
-		SceneCard:    "苏青站在祭坛前",
 	}
 
 	result, err := agent.Run(context.Background(), state)
@@ -722,6 +721,66 @@ func TestLibrarianDoesNotAddEntitiesFromFutureOrNegativeFields(t *testing.T) {
 	}
 	if strings.Contains(result.Context, "苏青") || strings.Contains(result.Context, "祭坛") || len(result.CanonConstraints) != 0 {
 		t.Fatalf("future entities leaked into derived state: context=%q constraints=%#v", result.Context, result.CanonConstraints)
+	}
+}
+
+func TestLibrarianAddsEntitiesFromSceneCardAndPreviousTail(t *testing.T) {
+	lin := &domain.Character{ID: "lin", Name: "林云", CurrentStatus: "负伤"}
+	mountain := &domain.WorldSetting{ID: "mountain", Name: "青云山", CurrentState: "山门封闭"}
+	agent := NewLibrarianAgent(
+		librarianLLMFake{response: `{"character_names":[],"world_settings":[],"search_queries":[]}`},
+		&librarianEmbedderFake{vectors: [][]float32{{1}}},
+		&librarianVectorStoreFake{results: [][]memory.SearchResult{{}}},
+		&librarianCharacterRepositoryFake{characters: []*domain.Character{lin}},
+		&librarianWorldRepositoryFake{settings: []*domain.WorldSetting{mountain}},
+		librarianTestConfig(),
+	)
+	state := &GenerationState{
+		NovelID:      "novel",
+		ChapterIndex: 4,
+		// 本章契约刻意不提角色与地点：只有场景卡与上一章结尾提到它们。
+		ChapterContract:     ChapterContract{Goal: "调查异变"},
+		SceneCard:           "场景：林云在青云山山门外等待",
+		PreviousChapterTail: "林云拖着伤腿退到青云山脚下。",
+	}
+
+	result, err := agent.Run(context.Background(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"【相关角色卡】", "林云", "当前状态:负伤", "【世界观设定】", "青云山", "当前状态:山门封闭"} {
+		if !strings.Contains(result.Context, value) {
+			t.Fatalf("Context missing %q from scene card/previous tail scan: %s", value, result.Context)
+		}
+	}
+	if len(result.CanonConstraints) == 0 {
+		t.Fatalf("CanonConstraints empty, want constraints for entities found in scene card/previous tail")
+	}
+}
+
+func TestCurrentChapterEntityScanFragmentsExcludeFutureAndNegativeFields(t *testing.T) {
+	state := &GenerationState{
+		FullOutline:         "全书中的未来角色",
+		ExistingOutline:     "已有大纲中的未来地点",
+		Outline:             "大纲中的未来事件",
+		ChapterContract:     ChapterContract{Goal: "目标林云", MustNotHappen: []string{"禁止遇见苏青"}},
+		MainlineBeat:        MainlineEventBeat{CurrentEvent: "林云调查山门", NextEvent: "苏青进入祭坛"},
+		PreviousContinuity:  ContinuityPacket{LastBeat: "林云推开石门", NextAction: "林云检查门锁"},
+		SceneCard:           "场景卡中的祭坛",
+		PreviousChapterTail: "上一章结尾原文",
+	}
+	got := currentChapterEntityScanFragments(state)
+	want := []string{"场景卡中的祭坛", "上一章结尾原文"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("entity scan fragments = %#v, want %#v", got, want)
+	}
+	// 扫描片段只做实体名匹配，不应改变检索计划提示词使用的保守片段集合。
+	for _, fragment := range got {
+		for _, conservative := range currentChapterRetrievalFragments(state) {
+			if fragment == conservative {
+				t.Fatalf("entity scan fragment %q leaked into retrieval fragments", fragment)
+			}
+		}
 	}
 }
 

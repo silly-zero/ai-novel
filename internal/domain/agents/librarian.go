@@ -101,12 +101,15 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 	canonSeen := make(map[string]struct{})
 
 	fragments := currentChapterRetrievalFragments(state)
+	// 实体名扫描额外覆盖场景卡与上一章结尾原文：角色/地点出现在这些文本里也应当命中角色卡与账本约束。
+	// 这些额外文本不参与检索计划提示词与确定性向量查询，避免挤占契约与接力的查询预算。
+	entityFragments := append(append([]string(nil), fragments...), currentChapterEntityScanFragments(state)...)
 	characters := resolveCharacters(plan.CharacterNames, characterCatalog.byName)
 	settings := resolveWorldSettings(plan.WorldSettings, worldCatalog.byName)
 	characters, settings = appendDeterministicEntities(
 		characters,
 		settings,
-		fragments,
+		entityFragments,
 		characterCatalog,
 		worldCatalog,
 	)
@@ -337,9 +340,7 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 			}
 			open = append(open, entry)
 		}
-		if len(open) > maxInjectedForeshadows {
-			open = open[len(open)-maxInjectedForeshadows:]
-		}
+		open = selectForeshadowsForInjection(open, maxInjectedForeshadows)
 		if len(open) > 0 {
 			contextBuilder.WriteString("【未回收伏笔台账】\n")
 			for _, entry := range open {
@@ -360,6 +361,21 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 
 // maxInjectedForeshadows 是单次生成注入的未回收伏笔上限，避免长篇小说伏笔无限累积撑爆上下文。
 const maxInjectedForeshadows = 12
+
+// selectForeshadowsForInjection 在未回收伏笔超过上限时优先保留最早埋设的条目：
+// 越早埋下的伏笔越容易被遗忘、越需要提醒；最新埋设的伏笔通常与近期剧情上下文相邻，最不容易丢。
+// 保持从旧到新的顺序，便于模型按时间线理解伏笔。
+func selectForeshadowsForInjection(open []memory.ForeshadowEntry, limit int) []memory.ForeshadowEntry {
+	if limit <= 0 || len(open) <= limit {
+		return open
+	}
+	newestCount := limit / 4
+	oldestCount := limit - newestCount
+	selected := make([]memory.ForeshadowEntry, 0, limit)
+	selected = append(selected, open[:oldestCount]...)
+	selected = append(selected, open[len(open)-newestCount:]...)
+	return selected
+}
 
 // maxInjectedRecapSummaries 是单次生成注入的最近章节摘要条数上限。
 const maxInjectedRecapSummaries = 6
@@ -587,6 +603,36 @@ func currentChapterRetrievalFragments(state *GenerationState) []string {
 	appendFragment(state.PreviousContinuity.NextAction)
 	appendFragment(state.ManualContext)
 	return fragments
+}
+
+// currentChapterEntityScanFragments 返回用于确定性实体名匹配的额外文本：
+// 场景卡和上一章结尾原文。角色/地点如果在场景卡或上一章结尾中出现、但没有写进本章契约，
+// 只靠契约片段会漏掉它们的角色卡和账本约束，导致 Writer 看不到当前状态、Reviewer 也无从校验 OOC。
+// 这些文本不进入检索计划提示词（见 currentChapterRetrievalFragments 的保守范围），只做实体名扫描；
+// 上一章结尾原文按尾部截取，避免整段长文拉长匹配时间。
+func currentChapterEntityScanFragments(state *GenerationState) []string {
+	fragments := make([]string, 0, 2)
+	if sceneCard := strings.TrimSpace(state.SceneCard); sceneCard != "" {
+		fragments = append(fragments, sceneCard)
+	}
+	if tail := strings.TrimSpace(state.PreviousChapterTail); tail != "" {
+		fragments = append(fragments, lastRunes(tail, maxEntityScanTailRunes))
+	}
+	return fragments
+}
+
+// maxEntityScanTailRunes 是实体扫描时上一章结尾原文的最大长度（rune）。
+const maxEntityScanTailRunes = 2000
+
+func lastRunes(value string, limit int) string {
+	if limit <= 0 {
+		return value
+	}
+	runes := []rune(value)
+	if len(runes) > limit {
+		runes = runes[len(runes)-limit:]
+	}
+	return string(runes)
 }
 
 type retrievalEntityCandidate struct {

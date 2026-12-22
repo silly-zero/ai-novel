@@ -6,5 +6,6 @@
    - content：简洁陈述该事实，不超过200字。
    - evidence：必须逐字复制自【本章正文】中支持该事实的一段连续原文，不超过300字；不得改写、概括或编造。
 3. 只抽取正文中有明确依据的事实；没有则输出空数组。
+4. resolved_foreshadows：如果【待回收伏笔】中有伏笔在本章正文里被明确解答、兑现、收束或不再成立，输出对应项；index 为【待回收伏笔】中的数字编号，evidence 必须逐字复制自【本章正文】中证明该伏笔已回收的一段连续原文（不超过300字）；没有则输出空数组；不得编造编号或原文。
 只返回合法 JSON，不要输出 Markdown 或解释：
-{"summary":"...","facts":[{"type":"event","content":"...","evidence":"..."}]}
+{"summary":"...","facts":[{"type":"event","content":"...","evidence":"..."}],"resolved_foreshadows":[{"index":1,"evidence":"..."}]}

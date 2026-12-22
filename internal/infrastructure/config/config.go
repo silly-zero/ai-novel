@@ -71,10 +71,13 @@ type ChatConfig struct {
 }
 
 type EmbeddingConfig struct {
-	APIKey  string        `mapstructure:"api_key"`
-	BaseURL string        `mapstructure:"base_url"`
-	Model   string        `mapstructure:"model"`
-	Timeout time.Duration `mapstructure:"-"`
+	APIKey  string `mapstructure:"api_key"`
+	BaseURL string `mapstructure:"base_url"`
+	Model   string `mapstructure:"model"`
+	// BatchSize 是单次 embedding 请求的最大文本条数；部分服务有硬上限（如 DashScope 为 10），
+	// 默认 10，可通过 llm.embedding.batch_size 或 LLM_EMBEDDING_BATCH_SIZE 调整。
+	BatchSize int           `mapstructure:"batch_size"`
+	Timeout   time.Duration `mapstructure:"-"`
 }
 
 type RAGConfig struct {
@@ -113,6 +116,7 @@ func LoadConfig(configPath string) (*Config, error) {
 		"app.derived_timeout":                   "15m",
 		"app.startup_timeout":                   "15s",
 		"app.shutdown_timeout":                  "15s",
+		"llm.embedding.batch_size":              10,
 		"rag.min_similarity":                    "0.55",
 		"rag.candidate_limit":                   100,
 		"rag.recent_candidate_limit":            50,
@@ -176,6 +180,7 @@ func LoadConfig(configPath string) (*Config, error) {
 		"llm.embedding.api_key":    "LLM_EMBEDDING_API_KEY",
 		"llm.embedding.base_url":   "LLM_EMBEDDING_BASE_URL",
 		"llm.embedding.model":      "LLM_EMBEDDING_MODEL",
+		"llm.embedding.batch_size": "LLM_EMBEDDING_BATCH_SIZE",
 		"llm.embedding.timeout":    "LLM_EMBEDDING_TIMEOUT",
 	} {
 		if err := v.BindEnv(key, env); err != nil {
@@ -215,6 +220,10 @@ func LoadConfig(configPath string) (*Config, error) {
 		return nil, err
 	}
 	embeddingTimeout, err := parseDuration(v, "llm.embedding.timeout")
+	if err != nil {
+		return nil, err
+	}
+	embeddingBatchSize, err := parsePositiveInt(v, "llm.embedding.batch_size")
 	if err != nil {
 		return nil, err
 	}
@@ -283,6 +292,7 @@ func LoadConfig(configPath string) (*Config, error) {
 	cfg.LLM.Derived.Timeout = chatTimeout
 	cfg.LLM.Reviewer.Temperature = reviewerTemperature
 	cfg.LLM.Embedding.Timeout = embeddingTimeout
+	cfg.LLM.Embedding.BatchSize = embeddingBatchSize
 	cfg.RAG.MinSimilarity = ragMinSimilarity
 	cfg.RAG.CandidateLimit = ragLimits["rag.candidate_limit"]
 	cfg.RAG.RecentCandidateLimit = ragLimits["rag.recent_candidate_limit"]

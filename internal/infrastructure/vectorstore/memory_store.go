@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/ai-novel/studio/internal/domain/memory"
@@ -82,6 +83,92 @@ func (s *MemoryVectorStore) Search(
 		candidates = append(candidates, eligible[index])
 	}
 	return rankCandidates(ctx, queryVector, candidates, options)
+}
+
+// ListForeshadows 返回当前章之前写入的伏笔记忆（与 EntVectorStore 行为一致：按章节从旧到新）。
+func (s *MemoryVectorStore) ListForeshadows(
+	ctx context.Context,
+	novelID string,
+	beforeChapterIndex int,
+) ([]memory.ForeshadowEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entries := make([]memory.ForeshadowEntry, 0)
+	for _, entry := range s.entries {
+		if entry == nil || entry.NovelID != novelID || entry.Metadata == nil {
+			continue
+		}
+		if kind, _ := entry.Metadata["type"].(string); kind != "foreshadow" {
+			continue
+		}
+		if beforeChapterIndex > 0 && !memoryEntryWithinChapterBoundary(entry, memory.SearchOptions{BeforeChapterIndex: beforeChapterIndex}) {
+			continue
+		}
+		chapterIndex := 0
+		if value, ok := memoryChapterIndex(entry.Metadata["chapter_index"]); ok {
+			chapterIndex = value
+		}
+		status := memory.ForeshadowStatusOpen
+		if value, ok := entry.Metadata["foreshadow_status"].(string); ok && strings.TrimSpace(value) != "" {
+			status = strings.TrimSpace(value)
+		}
+		entries = append(entries, memory.ForeshadowEntry{
+			ID:           entry.ID,
+			Content:      entry.Content,
+			ChapterIndex: chapterIndex,
+			Status:       status,
+		})
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].ChapterIndex != entries[j].ChapterIndex {
+			return entries[i].ChapterIndex < entries[j].ChapterIndex
+		}
+		return entries[i].ID < entries[j].ID
+	})
+	return entries, nil
+}
+
+// ResolveForeshadows 把已被正文回收的伏笔标记为 resolved。
+func (s *MemoryVectorStore) ResolveForeshadows(
+	ctx context.Context,
+	novelID string,
+	resolutions []memory.ForeshadowResolution,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	resolutionByID := make(map[string]memory.ForeshadowResolution, len(resolutions))
+	for _, resolution := range resolutions {
+		resolutionByID[strings.TrimSpace(resolution.ID)] = resolution
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.entries {
+		if entry == nil || entry.NovelID != novelID {
+			continue
+		}
+		resolution, ok := resolutionByID[entry.ID]
+		if !ok {
+			continue
+		}
+		if entry.Metadata == nil {
+			entry.Metadata = map[string]any{}
+		}
+		if status, _ := entry.Metadata["foreshadow_status"].(string); strings.TrimSpace(status) == memory.ForeshadowStatusResolved {
+			continue
+		}
+		entry.Metadata["foreshadow_status"] = memory.ForeshadowStatusResolved
+		if resolution.ResolvedChapter > 0 {
+			entry.Metadata["foreshadow_resolved_chapter"] = resolution.ResolvedChapter
+		}
+		if chapterID := strings.TrimSpace(resolution.ChapterID); chapterID != "" {
+			entry.Metadata["foreshadow_resolved_chapter_id"] = chapterID
+		}
+	}
+	return nil
 }
 
 // selectCandidateWindow 从按新→旧排序的合法记忆（长度 total）中选出候选窗口下标。

@@ -2,6 +2,8 @@ package usecases
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -155,5 +157,164 @@ func TestHandleChapterGeneratedFallsBackToSimpleSummary(t *testing.T) {
 	}
 	if store.entries[0].Metadata["type"] != "plot_summary" {
 		t.Fatalf("fallback metadata = %#v", store.entries[0].Metadata)
+	}
+}
+
+type ingestionForeshadowStoreFake struct {
+	ingestionVectorStoreFake
+	foreshadows []memory.ForeshadowEntry
+	listCalls   []struct {
+		novelID string
+		before  int
+	}
+	resolved     []memory.ForeshadowResolution
+	resolveCalls int
+	resolveErr   error
+}
+
+func (s *ingestionForeshadowStoreFake) ListForeshadows(_ context.Context, novelID string, beforeChapterIndex int) ([]memory.ForeshadowEntry, error) {
+	s.listCalls = append(s.listCalls, struct {
+		novelID string
+		before  int
+	}{novelID: novelID, before: beforeChapterIndex})
+	return s.foreshadows, nil
+}
+
+func (s *ingestionForeshadowStoreFake) ResolveForeshadows(_ context.Context, _ string, resolutions []memory.ForeshadowResolution) error {
+	s.resolveCalls++
+	if s.resolveErr != nil {
+		return s.resolveErr
+	}
+	s.resolved = append(s.resolved, resolutions...)
+	return nil
+}
+
+func TestHandleChapterGeneratedMarksResolvedForeshadows(t *testing.T) {
+	store := &ingestionForeshadowStoreFake{
+		foreshadows: []memory.ForeshadowEntry{
+			{ID: "11", Content: "戒指来历不明", ChapterIndex: 2, Status: memory.ForeshadowStatusOpen},
+			{ID: "12", Content: "已回收的伏笔", ChapterIndex: 3, Status: memory.ForeshadowStatusResolved},
+			{ID: "13", Content: "师父的旧伤", ChapterIndex: 3, Status: ""},
+		},
+	}
+	embedder := &ingestionEmbedderFake{}
+	llm := ingestionLLMFake{
+		response: `{"summary":"主角得知戒指来历","facts":[{"type":"event","content":"得知戒指来历","evidence":"师父的遗物"}],"resolved_foreshadows":[{"index":1,"evidence":"师父的遗物"},{"index":2,"evidence":"师父的遗物"}]}`,
+	}
+	useCase := NewIngestionUseCase(llm, embedder, store)
+
+	err := useCase.HandleChapterGenerated(
+		context.Background(),
+		events.ChapterGeneratedEvent{
+			GenerationID: "generation-3",
+			NovelID:      "7",
+			ChapterID:    "14",
+			ChapterIndex: 5,
+			Content:      "老人说，那枚戒指本是师父的遗物。",
+		},
+	)
+	if err != nil {
+		t.Fatalf("HandleChapterGenerated returned error: %v", err)
+	}
+	// 已 resolved 的伏笔不进入候选列表，因此候选只有 11 和 13；index=2 对应 13。
+	if len(store.listCalls) != 1 || store.listCalls[0].before != 5 || store.listCalls[0].novelID != "7" {
+		t.Fatalf("list calls = %#v", store.listCalls)
+	}
+	if store.resolveCalls != 1 || len(store.resolved) != 2 {
+		t.Fatalf("resolved = %#v (calls=%d), want 2 resolutions", store.resolved, store.resolveCalls)
+	}
+	if store.resolved[0].ID != "11" || store.resolved[0].ResolvedChapter != 5 || store.resolved[0].ChapterID != "14" {
+		t.Fatalf("resolved[0] = %#v, want ID 11 at chapter 5 (chapter id 14)", store.resolved[0])
+	}
+	if store.resolved[1].ID != "13" || store.resolved[1].ResolvedChapter != 5 || store.resolved[1].ChapterID != "14" {
+		t.Fatalf("resolved[1] = %#v, want ID 13 at chapter 5 (chapter id 14)", store.resolved[1])
+	}
+}
+
+func TestHandleChapterGeneratedCapsForeshadowCandidatesToOldestAndNewest(t *testing.T) {
+	store := &ingestionForeshadowStoreFake{}
+	for index := 0; index < maxForeshadowCandidates+6; index++ {
+		store.foreshadows = append(store.foreshadows, memory.ForeshadowEntry{
+			ID:           fmt.Sprintf("%d", index+1),
+			Content:      fmt.Sprintf("伏笔%d", index+1),
+			ChapterIndex: index + 1,
+			Status:       memory.ForeshadowStatusOpen,
+		})
+	}
+	embedder := &ingestionEmbedderFake{}
+	llm := ingestionLLMFake{response: `{"summary":"摘要","facts":[]}`}
+	useCase := NewIngestionUseCase(llm, embedder, store)
+
+	if err := useCase.HandleChapterGenerated(
+		context.Background(),
+		events.ChapterGeneratedEvent{GenerationID: "g", NovelID: "7", ChapterID: "14", ChapterIndex: 40, Content: "正文"},
+	); err != nil {
+		t.Fatalf("HandleChapterGenerated returned error: %v", err)
+	}
+	open := useCase.listOpenForeshadows(context.Background(), events.ChapterGeneratedEvent{NovelID: "7", ChapterIndex: 40})
+	if len(open) != maxForeshadowCandidates {
+		t.Fatalf("candidates = %d, want %d", len(open), maxForeshadowCandidates)
+	}
+	if open[0].ID != "1" || open[len(open)-1].ID != fmt.Sprintf("%d", maxForeshadowCandidates+6) {
+		t.Fatalf("candidates should keep oldest and newest: first=%s last=%s", open[0].ID, open[len(open)-1].ID)
+	}
+}
+
+func TestHandleChapterGeneratedForeshadowResolveFailureDegrades(t *testing.T) {
+	store := &ingestionForeshadowStoreFake{
+		foreshadows: []memory.ForeshadowEntry{
+			{ID: "11", Content: "戒指来历不明", ChapterIndex: 2, Status: memory.ForeshadowStatusOpen},
+		},
+		resolveErr: errors.New("write failed"),
+	}
+	embedder := &ingestionEmbedderFake{}
+	llm := ingestionLLMFake{
+		response: `{"summary":"主角得知戒指来历","facts":[],"resolved_foreshadows":[{"index":1,"evidence":"师父的遗物"}]}`,
+	}
+	useCase := NewIngestionUseCase(llm, embedder, store)
+
+	err := useCase.HandleChapterGenerated(
+		context.Background(),
+		events.ChapterGeneratedEvent{
+			GenerationID: "generation-4",
+			NovelID:      "7",
+			ChapterID:    "14",
+			ChapterIndex: 5,
+			Content:      "老人说，那枚戒指本是师父的遗物。",
+		},
+	)
+	if _, degraded := novel.IsDegraded(err); !degraded {
+		t.Fatalf("HandleChapterGenerated error = %v, want DerivedDegradedError", err)
+	}
+	if len(store.entries) != 1 {
+		t.Fatalf("stored entries = %d, want summary written despite resolve failure", len(store.entries))
+	}
+}
+
+func TestHandleChapterGeneratedSkipsForeshadowLookupWithoutChapterIndex(t *testing.T) {
+	store := &ingestionForeshadowStoreFake{
+		foreshadows: []memory.ForeshadowEntry{
+			{ID: "11", Content: "戒指来历不明", ChapterIndex: 2, Status: memory.ForeshadowStatusOpen},
+		},
+	}
+	embedder := &ingestionEmbedderFake{}
+	llm := ingestionLLMFake{
+		response: `{"summary":"摘要","facts":[],"resolved_foreshadows":[{"index":1,"evidence":"戒指"}]}`,
+	}
+	useCase := NewIngestionUseCase(llm, embedder, store)
+
+	if err := useCase.HandleChapterGenerated(
+		context.Background(),
+		events.ChapterGeneratedEvent{
+			GenerationID: "generation-5",
+			NovelID:      "7",
+			ChapterID:    "14",
+			Content:      "主角捡到戒指。",
+		},
+	); err != nil {
+		t.Fatalf("HandleChapterGenerated returned error: %v", err)
+	}
+	if len(store.listCalls) != 0 || store.resolveCalls != 0 {
+		t.Fatalf("foreshadow lookup should be skipped without chapter index: list=%#v resolve=%d", store.listCalls, store.resolveCalls)
 	}
 }

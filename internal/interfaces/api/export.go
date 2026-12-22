@@ -108,10 +108,7 @@ func renderNovelEPUB(title string, chapters []*ent.Chapter) ([]byte, error) {
 	var manifest, spine, navItems strings.Builder
 	chapterFiles := make([]string, 0, len(chapters))
 	for index, row := range chapters {
-		chapterTitle := strings.TrimSpace(row.Title)
-		if chapterTitle == "" {
-			chapterTitle = fmt.Sprintf("第%d章", row.Order)
-		}
+		chapterTitle := formatChapterTitle(row.Order, row.Title)
 		filename := fmt.Sprintf("chapter-%03d.xhtml", index+1)
 		chapterFiles = append(chapterFiles, filename)
 		body := renderEPUBChapterXHTML(chapterTitle, row.Content)
@@ -159,10 +156,7 @@ func renderNovelEPUB(title string, chapters []*ent.Chapter) ([]byte, error) {
 
 	var ncxPoints strings.Builder
 	for index, row := range chapters {
-		chapterTitle := strings.TrimSpace(row.Title)
-		if chapterTitle == "" {
-			chapterTitle = fmt.Sprintf("第%d章", row.Order)
-		}
+		chapterTitle := formatChapterTitle(row.Order, row.Title)
 		fmt.Fprintf(&ncxPoints, `    <navPoint id="np%d" playOrder="%d"><navLabel><text>%s</text></navLabel><content src="%s"/></navPoint>
 `, index+1, index+1, xmlEscape(chapterTitle), chapterFiles[index])
 	}
@@ -235,10 +229,7 @@ func renderNovelExport(title string, chapters []*ent.Chapter, format string) (co
 	if format == "md" {
 		fmt.Fprintf(&builder, "# %s\n\n", title)
 		for index, row := range chapters {
-			chapterTitle := strings.TrimSpace(row.Title)
-			if chapterTitle == "" {
-				chapterTitle = fmt.Sprintf("第%d章", row.Order)
-			}
+			chapterTitle := formatChapterTitle(row.Order, row.Title)
 			fmt.Fprintf(&builder, "## %s\n\n", chapterTitle)
 			builder.WriteString(strings.TrimSpace(row.Content))
 			builder.WriteString("\n")
@@ -252,10 +243,7 @@ func renderNovelExport(title string, chapters []*ent.Chapter, format string) (co
 	builder.WriteString(title)
 	builder.WriteString("\n\n")
 	for index, row := range chapters {
-		chapterTitle := strings.TrimSpace(row.Title)
-		if chapterTitle == "" {
-			chapterTitle = fmt.Sprintf("第%d章", row.Order)
-		}
+		chapterTitle := formatChapterTitle(row.Order, row.Title)
 		builder.WriteString(chapterTitle)
 		builder.WriteString("\n\n")
 		builder.WriteString(strings.TrimSpace(row.Content))

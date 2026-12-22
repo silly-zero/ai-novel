@@ -47,6 +47,9 @@ llm:
     api_key: "your-api-key"
     base_url: "https://open.bigmodel.cn/api/paas/v4/"
     model: "embedding-3"
+    # 单次 embedding 请求的最大文本条数。部分服务有硬上限（如 DashScope text-embedding-v3 为 10），
+    # 超出会直接返回 400；记忆抽取单章最多 1 条摘要 + 12 条事实，超限时按此值分批请求。
+    batch_size: 10
     timeout: "1m"
 
 rag:

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -28,10 +30,67 @@ type MemoryFact struct {
 	Evidence string `json:"evidence"`
 }
 
+// ForeshadowCandidate 是记忆抽取时提供给模型判断是否被本章回收的未回收伏笔。
+type ForeshadowCandidate struct {
+	ID      string
+	Content string
+}
+
+// ResolvedForeshadow 是模型判断已在正文中被回收的伏笔：Index 为 1-based 候选编号，
+// Evidence 必须逐字来自章节正文，用于防幻觉校验。
+type ResolvedForeshadow struct {
+	Index    int    `json:"index"`
+	Evidence string `json:"evidence"`
+}
+
+// UnmarshalJSON 容忍模型只给编号（字符串或数字）而缺少 evidence：这类声明会在校验阶段因缺少证据被丢弃，
+// 避免单个格式偏差导致整次记忆抽取失败降级。
+func (r *ResolvedForeshadow) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if trimmed[0] == '{' {
+		var wire map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &wire); err != nil {
+			return err
+		}
+		r.Index = parseFlexibleInt(wire["index"])
+		if raw, ok := wire["evidence"]; ok {
+			var evidence string
+			if err := json.Unmarshal(raw, &evidence); err == nil {
+				r.Evidence = evidence
+			}
+		}
+		return nil
+	}
+	r.Index = parseFlexibleInt(trimmed)
+	return nil
+}
+
+func parseFlexibleInt(raw json.RawMessage) int {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return 0
+	}
+	var number int
+	if err := json.Unmarshal(trimmed, &number); err == nil {
+		return number
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err == nil {
+		if parsed, err := strconv.Atoi(strings.TrimSpace(text)); err == nil {
+			return parsed
+		}
+	}
+	return 0
+}
+
 // ChapterMemoryExtraction 是记忆抽取的结构化输出。
 type ChapterMemoryExtraction struct {
-	Summary string       `json:"summary"`
-	Facts   []MemoryFact `json:"facts"`
+	Summary             string               `json:"summary"`
+	Facts               []MemoryFact         `json:"facts"`
+	ResolvedForeshadows []ResolvedForeshadow `json:"resolved_foreshadows,omitempty"`
 }
 
 const (
@@ -98,7 +157,11 @@ func validateChapterMemoryExtraction(extraction *ChapterMemoryExtraction) error 
 }
 
 // validateChapterMemoryExtractionForDraft 校验每条事实的 evidence 都能在正文中溯源（容忍标点/空白差异）。
-func validateChapterMemoryExtractionForDraft(draft string) func(*ChapterMemoryExtraction) error {
+// 伏笔回收声明属于附加信息：编号越界、缺少逐字证据的条目会被静默丢弃，而不是让整次抽取失败降级。
+func validateChapterMemoryExtractionForDraft(
+	draft string,
+	candidates []ForeshadowCandidate,
+) func(*ChapterMemoryExtraction) error {
 	return func(extraction *ChapterMemoryExtraction) error {
 		if err := validateChapterMemoryExtraction(extraction); err != nil {
 			return err
@@ -108,8 +171,44 @@ func validateChapterMemoryExtractionForDraft(draft string) func(*ChapterMemoryEx
 				return fmt.Errorf("facts[%d].evidence must be an exact draft substring", index)
 			}
 		}
+		extraction.ResolvedForeshadows = filterResolvedForeshadows(extraction.ResolvedForeshadows, candidates, draft)
 		return nil
 	}
+}
+
+// filterResolvedForeshadows 只保留编号合法且证据可追溯到正文的伏笔回收声明，按候选顺序去重。
+func filterResolvedForeshadows(
+	claims []ResolvedForeshadow,
+	candidates []ForeshadowCandidate,
+	draft string,
+) []ResolvedForeshadow {
+	if len(claims) == 0 || len(candidates) == 0 {
+		return nil
+	}
+	seen := make(map[int]struct{}, len(claims))
+	filtered := make([]ResolvedForeshadow, 0, len(claims))
+	for _, claim := range claims {
+		if claim.Index < 1 || claim.Index > len(candidates) {
+			continue
+		}
+		if _, exists := seen[claim.Index]; exists {
+			continue
+		}
+		evidence := strings.TrimSpace(claim.Evidence)
+		if evidence == "" || len([]rune(evidence)) > maxMemoryFactEvidence {
+			continue
+		}
+		if !strings.Contains(draft, evidence) && !normalizedContains(draft, evidence) {
+			continue
+		}
+		seen[claim.Index] = struct{}{}
+		filtered = append(filtered, ResolvedForeshadow{Index: claim.Index, Evidence: evidence})
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].Index < filtered[j].Index })
+	return filtered
 }
 
 // MemoryStructuredError 标记记忆结构化抽取在格式/校验层面失败（重试后仍无效），
@@ -135,6 +234,16 @@ func NewChapterMemoryExtractor(llm LLMService) *ChapterMemoryExtractor {
 
 // Extract 返回章节摘要与多条事实。结构化输出失败时返回 *MemoryStructuredError，由调用方决定是否降级。
 func (e *ChapterMemoryExtractor) Extract(ctx context.Context, draft string) (ChapterMemoryExtraction, error) {
+	return e.ExtractWithForeshadows(ctx, draft, nil)
+}
+
+// ExtractWithForeshadows 与 Extract 相同，但额外把当前未回收伏笔作为候选提供给模型，
+// 让模型判断本章是否回收了其中某些伏笔。返回的 ResolvedForeshadows 已过滤为编号合法且证据可溯源。
+func (e *ChapterMemoryExtractor) ExtractWithForeshadows(
+	ctx context.Context,
+	draft string,
+	foreshadowCandidates []ForeshadowCandidate,
+) (ChapterMemoryExtraction, error) {
 	if e == nil || e.llm == nil {
 		return ChapterMemoryExtraction{}, fmt.Errorf("memory extractor is not configured")
 	}
@@ -142,7 +251,16 @@ func (e *ChapterMemoryExtractor) Extract(ctx context.Context, draft string) (Cha
 		return ChapterMemoryExtraction{}, fmt.Errorf("memory extractor requires a non-empty draft")
 	}
 	systemPrompt := promptText(memoryExtractorPrompt)
-	userPrompt := fmt.Sprintf("【本章正文】\n%s\n\n请抽取本章记忆：", draft)
+	userPrompt := fmt.Sprintf("【本章正文】\n%s", draft)
+	if len(foreshadowCandidates) > 0 {
+		userPrompt += "\n\n【待回收伏笔】\n"
+		for index, candidate := range foreshadowCandidates {
+			userPrompt += fmt.Sprintf("%d. %s\n", index+1, strings.TrimSpace(candidate.Content))
+		}
+	} else {
+		userPrompt += "\n\n【待回收伏笔】\n（无）"
+	}
+	userPrompt += "\n\n请抽取本章记忆："
 
 	extraction, err := generateStructuredObjectResponse(
 		ctx,
@@ -151,7 +269,7 @@ func (e *ChapterMemoryExtractor) Extract(ctx context.Context, draft string) (Cha
 		systemPrompt,
 		userPrompt,
 		decodeChapterMemoryExtraction,
-		validateChapterMemoryExtractionForDraft(draft),
+		validateChapterMemoryExtractionForDraft(draft, foreshadowCandidates),
 	)
 	if err != nil {
 		if isMemoryStructuredFailure(err) {

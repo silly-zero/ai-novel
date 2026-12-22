@@ -2579,3 +2579,72 @@ func (f *promptRoutingLLM) Generate(
 func (*promptRoutingLLM) StreamGenerate(context.Context, string, string, func(string) error) error {
 	return nil
 }
+
+func TestReviewerFlagsCrossChapterRepeatAsUnapproved(t *testing.T) {
+	// 模型审查员本身通过，但草稿几乎逐字复写了最近章节：应被确定性检测判为不通过并给出改写意见。
+	repeated := strings.Repeat("林云推开石门，火光映出墙上的古老符文。", 200)
+	llm := &queuedStructuredLLM{responses: []string{
+		`{"passed":true,"continuity_assessment":{"chapter_head":null,"chapter_tail":{"satisfied":true,"evidence":"林云"}},"contract_assessment":null,"critique":""}`,
+	}}
+	state := &GenerationState{
+		Draft:              repeated,
+		RecentChapterTexts: []string{repeated},
+	}
+	got, err := NewReviewerAgent(llm).Run(context.Background(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IsApproved {
+		t.Fatalf("repeated chapter was approved: %#v", got)
+	}
+	if got.ReviewFailureArea != string(reviewerAreaCrossChapterRepeat) {
+		t.Fatalf("failure area = %q, want %q", got.ReviewFailureArea, reviewerAreaCrossChapterRepeat)
+	}
+	if !strings.Contains(got.Critique, "重复") || !strings.Contains(got.Critique, "第1章") {
+		t.Fatalf("critique = %q, want cross-chapter repeat guidance", got.Critique)
+	}
+}
+
+func TestReviewerApprovesDistinctChapterWithRecentTexts(t *testing.T) {
+	previous := strings.Repeat("苏青在山门外等候，雪落满肩。", 200)
+	llm := &queuedStructuredLLM{responses: []string{
+		`{"passed":true,"continuity_assessment":{"chapter_head":null,"chapter_tail":{"satisfied":true,"evidence":"林云"}},"contract_assessment":null,"critique":""}`,
+	}}
+	state := &GenerationState{
+		Draft:              "林云" + strings.Repeat("林云踏上通往祭坛的石阶，两侧火把依次燃起。", 200),
+		RecentChapterTexts: []string{previous},
+	}
+	got, err := NewReviewerAgent(llm).Run(context.Background(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.IsApproved {
+		t.Fatalf("distinct chapter was rejected: %#v", got)
+	}
+}
+
+func TestReviewerStructuredFailureSetsReviewDegradedFlag(t *testing.T) {
+	llm := &queuedStructuredLLM{responses: []string{"not json", "still not json"}}
+	state := &GenerationState{Draft: strings.Repeat("文", 2500)}
+	got, err := NewReviewerAgent(llm).Run(context.Background(), state)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !got.IsApproved || !got.ReviewDegraded {
+		t.Fatalf("soft-approved state = %#v, want approved with ReviewDegraded", got)
+	}
+}
+
+func TestReviewerNormalReviewClearsReviewDegradedFlag(t *testing.T) {
+	llm := &queuedStructuredLLM{responses: []string{
+		`{"passed":true,"continuity_assessment":{"chapter_head":null,"chapter_tail":{"satisfied":true,"evidence":"文"}},"contract_assessment":null,"critique":""}`,
+	}}
+	state := &GenerationState{Draft: strings.Repeat("文", 2500), ReviewDegraded: true}
+	got, err := NewReviewerAgent(llm).Run(context.Background(), state)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !got.IsApproved || got.ReviewDegraded {
+		t.Fatalf("state = %#v, want approved without ReviewDegraded", got)
+	}
+}

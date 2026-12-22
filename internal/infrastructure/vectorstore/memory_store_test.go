@@ -393,3 +393,48 @@ func TestMemoryVectorStoreSearchReachesEarlyMemoryWithRecentWindow(t *testing.T)
 		t.Fatalf("results did not include early memory: %#v", results)
 	}
 }
+
+func TestMemoryVectorStoreForeshadowListAndResolve(t *testing.T) {
+	store := NewMemoryVectorStore()
+	ctx := context.Background()
+	entries := []*memory.MemoryEntry{
+		{ID: "1", NovelID: "novel", Content: "第2章伏笔", Embedding: []float32{1}, Metadata: map[string]any{"type": "foreshadow", "chapter_index": 2, "chapter_status": "Draft"}},
+		{ID: "2", NovelID: "novel", Content: "第5章伏笔", Embedding: []float32{1}, Metadata: map[string]any{"type": "foreshadow", "chapter_index": 5, "chapter_status": "Draft", "foreshadow_status": "resolved"}},
+		{ID: "3", NovelID: "novel", Content: "第6章伏笔", Embedding: []float32{1}, Metadata: map[string]any{"type": "foreshadow", "chapter_index": 6, "chapter_status": "Draft"}},
+		{ID: "4", NovelID: "novel", Content: "非伏笔", Embedding: []float32{1}, Metadata: map[string]any{"type": "event", "chapter_index": 1, "chapter_status": "Draft"}},
+	}
+	if err := store.Add(ctx, entries); err != nil {
+		t.Fatal(err)
+	}
+	foreshadows, err := store.ListForeshadows(ctx, "novel", 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(foreshadows) != 2 {
+		t.Fatalf("foreshadows = %#v, want 2 (chapter < 6)", foreshadows)
+	}
+	if foreshadows[0].ID != "1" || foreshadows[0].Status != memory.ForeshadowStatusOpen {
+		t.Fatalf("foreshadow[0] = %#v", foreshadows[0])
+	}
+	if foreshadows[1].ID != "2" || foreshadows[1].Status != memory.ForeshadowStatusResolved {
+		t.Fatalf("foreshadow[1] = %#v", foreshadows[1])
+	}
+
+	if err := store.ResolveForeshadows(ctx, "novel", []memory.ForeshadowResolution{{ID: "1", ResolvedChapter: 6}}); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := store.ListForeshadows(ctx, "novel", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusByID := map[string]string{}
+	for _, entry := range resolved {
+		statusByID[entry.ID] = entry.Status
+	}
+	if statusByID["1"] != memory.ForeshadowStatusResolved {
+		t.Fatalf("foreshadow 1 status = %q, want resolved", statusByID["1"])
+	}
+	if statusByID["3"] != memory.ForeshadowStatusOpen {
+		t.Fatalf("foreshadow 3 status = %q, want open", statusByID["3"])
+	}
+}

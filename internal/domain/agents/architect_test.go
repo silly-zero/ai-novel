@@ -496,3 +496,69 @@ func TestArchitectInvalidOutlineKeepsEmptyBeat(t *testing.T) {
 		t.Fatalf("beat = %#v, want empty", got.MainlineBeat)
 	}
 }
+
+func TestArchitectReplanReceivesLatestOutlineTail(t *testing.T) {
+	// 构造一个超过 8192 字的阶段大纲：早期阶段很长，最新的阶段在文本末尾。
+	earlyEvents := make([]string, 0, 6)
+	for index := 1; index <= 6; index++ {
+		earlyEvents = append(earlyEvents, fmt.Sprintf("早期事件%d：%s", index, strings.Repeat("旧", 1600)))
+	}
+	latest := "阶段9｜最新阶段\n阶段目标：最新目标\n事件链：\n1. 最新事件一\n2. 最新事件二\n因果牵引：最新牵引\n阶段终点：最新终点"
+	var outlineBuilder strings.Builder
+	outlineBuilder.WriteString("阶段1｜早期阶段\n阶段目标：早期目标\n事件链：\n")
+	for index, event := range earlyEvents {
+		outlineBuilder.WriteString(fmt.Sprintf("%d. %s\n", index+1, event))
+	}
+	outlineBuilder.WriteString("因果牵引：早期牵引\n阶段终点：早期终点\n\n")
+	outlineBuilder.WriteString(latest)
+	outline := outlineBuilder.String()
+	if len([]rune(outline)) <= maxArchitectRepairSourceRunes {
+		t.Fatalf("test outline length %d must exceed %d", len([]rune(outline)), maxArchitectRepairSourceRunes)
+	}
+
+	llm := &queuedStructuredLLM{responses: []string{`{"phases":[{"id":"phase_new","title":"新阶段","goal":"新目标","events":["新事件一","新事件二"],"causal_hook":"新牵引","end_state":"新终点"}]}`}}
+	state := &GenerationState{
+		Idea:         "继续推进",
+		FullOutline:  outline,
+		OutlineMode:  "replan_unfinished",
+		ChapterIndex: 30,
+	}
+	if _, err := NewArchitectAgent(llm).Run(context.Background(), state); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(llm.users[0], "阶段9｜最新阶段") || !strings.Contains(llm.users[0], "最新事件二") {
+		t.Fatal("replan prompt dropped the latest outline phases")
+	}
+	if !strings.Contains(llm.users[0], "...") {
+		t.Fatal("replan prompt should mark truncated head with ellipsis")
+	}
+}
+
+func TestTruncateArchitectTextTailKeepsCompletePhases(t *testing.T) {
+	var builder strings.Builder
+	for index := 1; index <= 6; index++ {
+		if index > 1 {
+			builder.WriteString("\n\n")
+		}
+		builder.WriteString(fmt.Sprintf("阶段%d｜阶段%d\n阶段目标：%s\n事件链：\n1. 事件\n因果牵引：牵引\n阶段终点：终点", index, index, strings.Repeat("目", 100)))
+	}
+	outline := builder.String()
+	truncated := truncateArchitectTextTail(outline, 300)
+	if !strings.HasPrefix(truncated, "...") {
+		t.Fatalf("truncated = %q, want ellipsis prefix", truncated)
+	}
+	if !strings.Contains(truncated, "阶段6｜阶段6") {
+		t.Fatalf("truncated dropped latest phase: %s", truncated)
+	}
+	if strings.Contains(truncated, "阶段1｜阶段1") {
+		t.Fatalf("truncated kept earliest phase: %s", truncated)
+	}
+	// 截断后的第一个阶段应当从标题行开始，而不是半截阶段。
+	trimmed := strings.TrimPrefix(truncated, "...")
+	if !strings.HasPrefix(trimmed, "阶段") {
+		t.Fatalf("truncated starts mid-phase: %q", trimmed[:min(len(trimmed), 40)])
+	}
+	if len([]rune(truncated)) > 300+len("...") {
+		t.Fatalf("truncated length = %d, want <= 303", len([]rune(truncated)))
+	}
+}

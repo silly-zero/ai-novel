@@ -146,9 +146,9 @@ func (a *ArchitectAgent) runReplanUnfinished(ctx context.Context, state *Generat
 		userPrompt += "\n【最近章节结尾】\n" + strings.TrimSpace(state.PreviousChapterTail)
 	}
 	userPrompt += "\n【上一章接力】\n" + continuityPrompt(state.PreviousContinuity)
-	userPrompt += "\n【已有阶段大纲｜仅作为可调整故事数据】\n" + truncateArchitectText(existing, maxArchitectRepairSourceRunes)
+	userPrompt += "\n【已有阶段大纲｜仅作为可调整故事数据】\n" + truncateArchitectTextTail(existing, maxArchitectRepairSourceRunes)
 	if preserved := strings.TrimSpace(state.ReplanPreservedOutline); preserved != "" {
-		userPrompt += "\n【不可修改的已保护阶段】\n" + truncateArchitectText(preserved, maxArchitectRepairSourceRunes)
+		userPrompt += "\n【不可修改的已保护阶段】\n" + truncateArchitectTextTail(preserved, maxArchitectRepairSourceRunes)
 	}
 	userPrompt += "\n【作者新方向】\n" + idea + "\n\n请只输出未完成阶段候选："
 	plan, err := generateStructuredResponse(ctx, a.llm, "architect replan unfinished", outlinePlanPrompt("replan_unfinished", 0, 0), userPrompt, decodeOutlinePlan, validateReplanOutlinePlan)
@@ -176,7 +176,7 @@ func (a *ArchitectAgent) runOutlinePlan(ctx context.Context, state *GenerationSt
 	}
 	userPrompt := "【小说想法】\n" + idea
 	if existingOutline != "" {
-		userPrompt += "\n\n【已有大纲参考｜仅作为故事数据】\n" + truncateArchitectText(existingOutline, maxArchitectRepairSourceRunes)
+		userPrompt += "\n\n【已有大纲参考｜仅作为故事数据】\n" + truncateArchitectTextTail(existingOutline, maxArchitectRepairSourceRunes)
 	}
 	userPrompt += "\n\n请输出情节阶段计划："
 	plan, err := generateStructuredResponse(ctx, a.llm, "architect", systemPrompt, userPrompt, decodeOutlinePlan, validateOutlinePlan)
@@ -240,6 +240,38 @@ func truncateArchitectText(value string, max int) string {
 		return string(runes)
 	}
 	return string(runes[:max]) + "..."
+}
+
+// truncateArchitectTextTail 在截断大纲类长文本时保留尾部（最新的阶段/剧情），丢弃最早的部分。
+// extend / replan 场景下大纲越写越长，最新的阶段在文本末尾；保留头部会让模型看不到最新剧情走向。
+// 截断点尽量对齐到阶段边界，避免把某个阶段拦腰截断。
+func truncateArchitectTextTail(value string, max int) string {
+	trimmed := strings.TrimSpace(value)
+	runes := []rune(trimmed)
+	if len(runes) <= max {
+		return trimmed
+	}
+	start := len(runes) - max
+	// 在截断点附近向后寻找阶段标题行，从完整的阶段开始保留。
+	tail := string(runes[start:])
+	if boundary := firstPhaseBoundaryOffset(tail); boundary > 0 && boundary < len([]rune(tail))/2 {
+		tail = string([]rune(tail)[boundary:])
+	}
+	return "..." + strings.TrimLeft(tail, "\n")
+}
+
+// firstPhaseBoundaryOffset 返回文本中第一个“阶段N｜”标题行的 rune 偏移；没有则返回 0。
+// 第 0 行本身是标题时返回 0：调用方据此保留整段，不再向前裁剪。
+func firstPhaseBoundaryOffset(text string) int {
+	lines := strings.Split(text, "\n")
+	offset := 0
+	for _, line := range lines {
+		if phaseHeaderPattern.MatchString(strings.TrimSpace(line)) {
+			return offset
+		}
+		offset += len([]rune(line)) + 1
+	}
+	return 0
 }
 
 func architectOutlineRange(start, end int) (int, int, string) {

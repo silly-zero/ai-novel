@@ -3,6 +3,7 @@ package agents
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -215,6 +216,93 @@ func nonLengthBlockingIssues(issues []GeneratedContentIssue) []GeneratedContentI
 		filtered = append(filtered, issue)
 	}
 	return filtered
+}
+
+// 跨章重复检测参数：新章节正文与最近若干章正文的 n-gram 重合度超过阈值时，
+// 提示模型本章与前面章节存在大段复写（同一桥段换皮重演），需要改写而不是保存。
+// 只依赖文本本身，不依赖题材关键词；阈值设得较高，避免误伤正常的伏笔呼应和必要回顾。
+const (
+	crossChapterRepeatNgramRunes = 12   // 比较用的连续片段长度（rune）
+	crossChapterRepeatMinDraft   = 800  // 草稿短于此长度时不做跨章比较，避免误判
+	crossChapterRepeatRatio      = 0.25 // 草稿中落在历史章节的 n-gram 比例阈值
+	crossChapterRepeatMaxMatch   = 3    // 最多报告几个最相似的章节
+)
+
+// CrossChapterRepeatMatch 描述新草稿与某一历史章节的重复程度。
+type CrossChapterRepeatMatch struct {
+	ChapterIndex int     // 历史章节序号（1-based；未知时为 0）
+	Ratio        float64 // 新草稿中被该章覆盖的 n-gram 比例（0-1）
+}
+
+// FindCrossChapterRepeats 比较新草稿与最近章节正文，返回重合度超过阈值的章节（按重合度降序）。
+// 使用固定长度的 n-gram 集合比较（归一化去空白/标点后），对换皮复写和段落重排鲁棒。
+// recent 为空或草稿过短时返回 nil。这是确定性、非阻断的质量信号。
+func FindCrossChapterRepeats(draft string, recent []string) []CrossChapterRepeatMatch {
+	if len(recent) == 0 {
+		return nil
+	}
+	draftRunes := []rune(normalizeRestartText(draft))
+	if len(draftRunes) < crossChapterRepeatMinDraft {
+		return nil
+	}
+	draftGrams := make(map[string]struct{}, len(draftRunes))
+	for start := 0; start+crossChapterRepeatNgramRunes <= len(draftRunes); start++ {
+		draftGrams[string(draftRunes[start:start+crossChapterRepeatNgramRunes])] = struct{}{}
+	}
+	if len(draftGrams) == 0 {
+		return nil
+	}
+	matches := make([]CrossChapterRepeatMatch, 0, len(recent))
+	for index, text := range recent {
+		otherRunes := []rune(normalizeRestartText(text))
+		if len(otherRunes) < crossChapterRepeatNgramRunes {
+			continue
+		}
+		otherGrams := make(map[string]struct{}, len(otherRunes))
+		for start := 0; start+crossChapterRepeatNgramRunes <= len(otherRunes); start++ {
+			otherGrams[string(otherRunes[start:start+crossChapterRepeatNgramRunes])] = struct{}{}
+		}
+		shared := 0
+		for gram := range draftGrams {
+			if _, ok := otherGrams[gram]; ok {
+				shared++
+			}
+		}
+		ratio := float64(shared) / float64(len(draftGrams))
+		if ratio >= crossChapterRepeatRatio {
+			matches = append(matches, CrossChapterRepeatMatch{ChapterIndex: index + 1, Ratio: ratio})
+		}
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].Ratio != matches[j].Ratio {
+			return matches[i].Ratio > matches[j].Ratio
+		}
+		return matches[i].ChapterIndex < matches[j].ChapterIndex
+	})
+	if len(matches) > crossChapterRepeatMaxMatch {
+		matches = matches[:crossChapterRepeatMaxMatch]
+	}
+	return matches
+}
+
+// CrossChapterRepeatCritique 把重复检测结果整理成给 Writer 的修改意见；没有重复时返回空串。
+func CrossChapterRepeatCritique(matches []CrossChapterRepeatMatch) string {
+	if len(matches) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(matches))
+	for _, match := range matches {
+		if match.ChapterIndex > 0 {
+			parts = append(parts, fmt.Sprintf("与第%d章（约 %.0f%% 片段重合）", match.ChapterIndex, match.Ratio*100))
+		} else {
+			parts = append(parts, fmt.Sprintf("与前面章节（约 %.0f%% 片段重合）", match.Ratio*100))
+		}
+	}
+	return "本章正文与最近章节存在大段重复：" + strings.Join(parts, "、") +
+		"。请改写重复桥段，推进新的剧情进展，不要重演已经发生过的场景或对话。"
 }
 
 func HasBlockingGeneratedContentIssues(content string) bool {

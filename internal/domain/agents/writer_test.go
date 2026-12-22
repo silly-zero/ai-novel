@@ -515,3 +515,161 @@ func TestWriterRunChecksContextAfterSuccessfulStream(t *testing.T) {
 		t.Fatalf("Critique = %q, want original critique", got.Critique)
 	}
 }
+
+func TestGenerationOutlinePromptTrimsToCurrentAndAdjacentPhases(t *testing.T) {
+	outline := `阶段1｜开局
+参考章节：1-3
+阶段目标：目标一
+事件链：
+1. 事件一
+2. 事件二
+因果牵引：牵引一
+阶段终点：终点一
+
+阶段2｜调查
+参考章节：4-6
+阶段目标：目标二
+事件链：
+1. 事件三
+2. 事件四
+因果牵引：牵引二
+阶段终点：终点二
+
+阶段3｜反转
+参考章节：7-9
+阶段目标：目标三
+事件链：
+1. 事件五
+2. 事件六
+因果牵引：牵引三
+阶段终点：终点三
+
+阶段4｜收束
+参考章节：10-12
+阶段目标：目标四
+事件链：
+1. 事件七
+2. 事件八
+因果牵引：牵引四
+阶段终点：终点四`
+
+	// 第 5 章属于阶段 2：只保留阶段 1-3，阶段 4 被省略。
+	got := generationOutlinePrompt(outline, 5)
+	for _, want := range []string{"阶段1｜开局", "阶段2｜调查", "阶段3｜反转", "事件四", "当前阶段及相邻阶段"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("trimmed outline missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "阶段4｜收束") {
+		t.Fatalf("trimmed outline kept far phase: %s", got)
+	}
+
+	// 非阶段式大纲保持原样。
+	plain := "第1章：主角出发\n第2章：主角抵达"
+	if got := generationOutlinePrompt(plain, 1); got != plain {
+		t.Fatalf("plain outline = %q, want unchanged", got)
+	}
+
+	// 找不到当前章所属阶段时保留全文。
+	if got := generationOutlinePrompt(outline, 99); got != outline {
+		t.Fatalf("outline without matching phase = %q, want full outline", got)
+	}
+}
+
+func TestGenerationContextPromptUsesTrimmedOutline(t *testing.T) {
+	outline := `阶段1｜开局
+参考章节：1-3
+阶段目标：目标一
+事件链：
+1. 事件一
+2. 事件二
+因果牵引：牵引一
+阶段终点：终点一
+
+阶段2｜调查
+参考章节：4-6
+阶段目标：目标二
+事件链：
+1. 事件三
+2. 事件四
+因果牵引：牵引二
+阶段终点：终点二
+
+阶段3｜反转
+参考章节：7-9
+阶段目标：目标三
+事件链：
+1. 事件五
+2. 事件六
+因果牵引：牵引三
+阶段终点：终点三
+
+阶段4｜收束
+参考章节：10-12
+阶段目标：目标四
+事件链：
+1. 事件七
+2. 事件八
+因果牵引：牵引四
+阶段终点：终点四`
+
+	prompt := generationContextPrompt(&GenerationState{
+		ChapterIndex: 5,
+		FullOutline:  outline,
+	})
+	if strings.Contains(prompt, "阶段4｜收束") {
+		t.Fatalf("writer prompt kept far phase: %s", prompt)
+	}
+	if !strings.Contains(prompt, "阶段2｜调查") {
+		t.Fatalf("writer prompt missing current phase: %s", prompt)
+	}
+}
+
+func TestWriterRunInjectsFailedReviewItemsOnRewrite(t *testing.T) {
+	llm := &writerTestLLM{chunks: []string{"新正文"}}
+	state := &GenerationState{
+		SceneCard: "场景",
+		Context:   "背景",
+		Draft:     "旧正文",
+		Critique:  "补齐血书情节",
+		ChapterContract: ChapterContract{
+			Goal:          "确认密门线索",
+			MustHappen:    []string{"找到密门", "拿到血书"},
+			MustNotHappen: []string{"揭晓反派"},
+			EndState:      "决定进入密门",
+		},
+		ContractAssessment: ChapterContractAssessment{
+			Goal:          ContractRequirementAssessment{Satisfied: true, Evidence: "旧正文"},
+			MustHappen:    []ContractRequirementAssessment{{Satisfied: true}, {Satisfied: false, Evidence: "正文没有找到血书"}},
+			MustNotHappen: []ContractRequirementAssessment{{Satisfied: true}},
+			EndState:      ContractRequirementAssessment{Satisfied: true},
+		},
+		MainlineBeat: MainlineEventBeat{ChapterIndex: 4, CurrentEvent: "找到血书", NextEvent: "进入祭坛"},
+		MainlineAssessment: MainlineAssessment{
+			CurrentEvent: ContractRequirementAssessment{Satisfied: false, Evidence: "正文未找到血书"},
+			NextEvent:    &ContractRequirementAssessment{Satisfied: true},
+		},
+		CanonConstraints: []CanonConstraint{{Kind: "character_static", Subject: "林云", Statement: "角色林云的静态档案：性别:男"}},
+		CanonAssessment:  []CanonConsistencyAssessment{{ConstraintIndex: 1, Satisfied: false, Evidence: "林云自称女子"}},
+	}
+
+	if _, err := NewWriterAgent(llm).Run(context.Background(), state); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"【未通过的审查项】",
+		"[必须发生] 拿到血书",
+		"[主线事件] 找到血书",
+		"[账本约束] 角色林云的静态档案：性别:男",
+		"保留上一版草稿中已经满足要求",
+		"完整本章正文",
+	} {
+		if !strings.Contains(llm.userPrompt, want) {
+			t.Fatalf("writer prompt missing %q: %s", want, llm.userPrompt)
+		}
+	}
+	// 已通过项不应出现在未通过清单里。
+	if strings.Contains(llm.userPrompt, "[必须发生] 找到密门") || strings.Contains(llm.userPrompt, "[禁止发生") {
+		t.Fatalf("passed items leaked into failed list: %s", llm.userPrompt)
+	}
+}

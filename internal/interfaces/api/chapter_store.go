@@ -39,6 +39,7 @@ type generationChapterTarget struct {
 	NextAction          string
 	PreviousContinuity  agents.ContinuityPacket
 	PreviousChapterTail string
+	RecentChapterTexts  []string
 	UpdatedAt           time.Time
 	NovelUpdatedAt      time.Time
 	isNew               bool
@@ -59,6 +60,38 @@ type entGenerationChapterStore struct {
 }
 
 const maxPreviousChapterTailRunes = 500
+
+// maxRecentChapterTexts 是跨章重复检测时回看的历史章节数量上限。
+const maxRecentChapterTexts = 3
+
+// recentChapterContents 返回 targetOrder 之前最近若干章的正文（从旧到新），供跨章重复检测使用。
+// 找不到的章节静默跳过；读取失败不阻断生成，只返回已读到的部分。
+func recentChapterContents(
+	ctx context.Context,
+	novelID int,
+	targetOrder int,
+	lookup generationPreviousChapterLookup,
+) []string {
+	if targetOrder <= 1 || lookup == nil {
+		return nil
+	}
+	start := targetOrder - maxRecentChapterTexts
+	if start < 1 {
+		start = 1
+	}
+	texts := make([]string, 0, targetOrder-start)
+	for order := start; order < targetOrder; order++ {
+		previous, err := lookup(ctx, novelID, order)
+		if err != nil || previous == nil {
+			continue
+		}
+		if strings.TrimSpace(previous.Content) == "" {
+			continue
+		}
+		texts = append(texts, previous.Content)
+	}
+	return texts
+}
 
 type previousChapterContext struct {
 	packet agents.ContinuityPacket
@@ -190,6 +223,9 @@ func (s *entGenerationChapterStore) Prepare(
 			target.PreviousChapterTail = lastRunes(previous.Content, maxPreviousChapterTailRunes)
 		}
 	}
+	target.RecentChapterTexts = recentChapterContents(ctx, novelID, target.Order, func(ctx context.Context, novelID, order int) (*ent.Chapter, error) {
+		return lookupPreviousChapterForShare(ctx, txClient, novelID, order)
+	})
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -274,6 +310,7 @@ func prepareNewGenerationChapter(
 				target.PreviousChapterTail = lastRunes(previous.Content, maxPreviousChapterTailRunes)
 			}
 		}
+		target.RecentChapterTexts = recentChapterContents(ctx, novelID, target.Order, lookup)
 		return target, nil
 	}
 	if !ent.IsNotFound(err) {
@@ -301,6 +338,7 @@ func prepareNewGenerationChapter(
 			target.PreviousChapterTail = lastRunes(previous.Content, maxPreviousChapterTailRunes)
 		}
 	}
+	target.RecentChapterTexts = recentChapterContents(ctx, novelID, target.Order, lookup)
 	target.isNew = true
 	return target, nil
 }
@@ -724,6 +762,58 @@ func invalidateChapterDerivedData(
 			return err
 		}
 	}
+	if err := rollbackChapterForeshadowResolutions(ctx, client, novelID, chapterIDs); err != nil {
+		return err
+	}
+	return nil
+}
+
+// rollbackChapterForeshadowResolutions 撤销某章此前做出的伏笔回收标记。
+// 章节正文被修改、重生成或删除后，该章曾判定“已回收”的伏笔不再可信：把回收来源指向这些章节的
+// 伏笔恢复为 open，交由新的派生流程重新判定。
+// 按 foreshadow_resolved_chapter_id（章节行 ID，精确且不受章节重排影响）匹配；
+// 人工在设定集里手动标记的伏笔没有该字段，保持不变。
+func rollbackChapterForeshadowResolutions(
+	ctx context.Context,
+	client *ent.Client,
+	novelID int,
+	chapterIDs []int,
+) error {
+	if len(chapterIDs) == 0 {
+		return nil
+	}
+	chapterSet := make(map[string]struct{}, len(chapterIDs))
+	for _, chapterID := range chapterIDs {
+		chapterSet[strconv.Itoa(chapterID)] = struct{}{}
+	}
+	rows, err := client.MemoryEntry.Query().Where(
+		memoryentry.NovelID(strconv.Itoa(novelID)),
+		predicate.MemoryEntry(func(selector *sql.Selector) {
+			selector.Where(sql.P(func(builder *sql.Builder) {
+				builder.WriteString(fmt.Sprintf("%s->>'foreshadow_status' = ", selector.C(memoryentry.FieldMetadata))).Arg("resolved")
+			}))
+		}),
+	).All(ctx)
+	if err != nil {
+		return fmt.Errorf("query resolved foreshadow memories: %w", err)
+	}
+	for _, row := range rows {
+		chapterID, _ := row.Metadata["foreshadow_resolved_chapter_id"].(string)
+		if _, affected := chapterSet[strings.TrimSpace(chapterID)]; !affected {
+			continue
+		}
+		metadata := make(map[string]any, len(row.Metadata))
+		for key, value := range row.Metadata {
+			if key == "foreshadow_resolved_chapter" || key == "foreshadow_resolved_chapter_id" {
+				continue
+			}
+			metadata[key] = value
+		}
+		metadata["foreshadow_status"] = "open"
+		if err := client.MemoryEntry.UpdateOneID(row.ID).SetMetadata(metadata).Exec(ctx); err != nil {
+			return fmt.Errorf("rollback foreshadow resolution: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -1050,6 +1140,9 @@ func deleteChapterWithIntegrity(
 	}); err != nil {
 		return err
 	}
+	if err := rollbackChapterForeshadowResolutions(ctx, txClient, novelRow.ID, []int{chapterID}); err != nil {
+		return err
+	}
 	if err := txClient.Chapter.DeleteOneID(chapterID).Exec(ctx); err != nil {
 		return err
 	}
@@ -1184,6 +1277,10 @@ func (s *entGenerationChapterStore) Save(
 		if strings.TrimSpace(chapterTitleValue) == "" {
 			chapterTitleValue = chapterTitle(target.Order)
 		}
+		// 新章节：模型拟定的短标题优先于默认“第N章”（target.Title 为空时）。
+		if generatedTitle := generatedChapterTitle(state, target.Order, chapterTitleValue); generatedTitle != "" {
+			chapterTitleValue = generatedTitle
+		}
 		row, createErr := txClient.Chapter.Create().
 			SetNovelID(target.NovelID).
 			SetTitle(chapterTitleValue).
@@ -1215,7 +1312,7 @@ func (s *entGenerationChapterStore) Save(
 		return row.ID, nil
 	}
 
-	_, err = txClient.Chapter.
+	update := txClient.Chapter.
 		UpdateOneID(target.ID).
 		Where(
 			// 仅以更新时间和序号判定“用户是否在生成期间改过这一章”；
@@ -1231,8 +1328,13 @@ func (s *entGenerationChapterStore) Save(
 		SetDerivedGenerationID(state.GenerationID).
 		SetLastBeat(state.Continuity.LastBeat).
 		SetOpenLoops(state.Continuity.OpenLoops).
-		SetNextAction(state.Continuity.NextAction).
-		Save(ctx)
+		SetNextAction(state.Continuity.NextAction)
+	// 已有章节重新生成：仅当现有标题仍是默认占位（空或“第N章”）时才采用模型短标题，
+	// 不覆盖用户手工改过的标题。
+	if generatedTitle := generatedChapterTitle(state, target.Order, target.Title); generatedTitle != "" {
+		update.SetTitle(generatedTitle)
+	}
+	_, err = update.Save(ctx)
 	if ent.IsNotFound(err) {
 		if current, qErr := txClient.Chapter.Get(ctx, target.ID); qErr == nil {
 			log.Printf("[Generation] chapter_changed chapter_id=%d order %d->%d updated_at %v->%v",
@@ -1277,6 +1379,23 @@ func continuityPacketsEqual(left, right agents.ContinuityPacket) bool {
 		}
 	}
 	return true
+}
+
+// generatedChapterTitle 返回本次生成可采用的模型短标题；仅当现有标题为空或仍是默认占位“第N章”时采用，
+// 不覆盖用户手工改过的标题。没有生成标题或不应覆盖时返回空串。
+func generatedChapterTitle(state *agents.GenerationState, order int, currentTitle string) string {
+	if state == nil {
+		return ""
+	}
+	title := strings.TrimSpace(state.Continuity.Title)
+	if title == "" {
+		return ""
+	}
+	existing := strings.TrimSpace(currentTitle)
+	if existing == "" || existing == chapterTitle(order) {
+		return title
+	}
+	return ""
 }
 
 // splitDerivedChapterState 为拆章后保存的每一章构造派生处理状态。

@@ -147,3 +147,43 @@ func TestExportNovelEPUBEndpointPostgres(t *testing.T) {
 		t.Fatalf("response is not a valid epub zip: %v", err)
 	}
 }
+
+func TestRenderNovelExportFormatsGeneratedChapterTitles(t *testing.T) {
+	chapters := []*ent.Chapter{
+		{Title: "密门之后", Order: 1, Content: "正文一"},
+		{Title: "第2章 血书现世", Order: 2, Content: "正文二"},
+		{Title: "", Order: 3, Content: "正文三"},
+	}
+	txt, _, _ := renderNovelExport("书名", chapters, "txt")
+	for _, want := range []string{"第1章 · 密门之后", "第2章 血书现世", "第3章"} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("txt missing %q: %q", want, txt)
+		}
+	}
+	if strings.Contains(txt, "第2章 · 第2章") || strings.Contains(txt, "第1章 · 第1章") {
+		t.Fatalf("txt double-prefixed chapter number: %q", txt)
+	}
+	md, _, _ := renderNovelExport("书名", chapters, "md")
+	if !strings.Contains(md, "## 第1章 · 密门之后") || !strings.Contains(md, "## 第2章 血书现世") {
+		t.Fatalf("md titles wrong: %q", md)
+	}
+}
+
+func TestFormatChapterTitleMatchesFrontendRules(t *testing.T) {
+	for _, test := range []struct {
+		order int
+		title string
+		want  string
+	}{
+		{order: 3, title: "", want: "第3章"},
+		{order: 3, title: "   ", want: "第3章"},
+		{order: 3, title: "第3章", want: "第3章"},
+		{order: 3, title: "密门之后", want: "第3章 · 密门之后"},
+		{order: 3, title: "第3章 密门之后", want: "第3章 密门之后"},
+		{order: 3, title: "第三章 密门之后", want: "第三章 密门之后"},
+	} {
+		if got := formatChapterTitle(test.order, test.title); got != test.want {
+			t.Fatalf("formatChapterTitle(%d, %q) = %q, want %q", test.order, test.title, got, test.want)
+		}
+	}
+}

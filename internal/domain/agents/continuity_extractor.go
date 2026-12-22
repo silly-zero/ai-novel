@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -116,10 +117,14 @@ func decodeContinuityPacket(candidate []byte) (ContinuityPacket, error) {
 	if err != nil {
 		return ContinuityPacket{}, err
 	}
+	title, err := continuityStringField(fields, "title")
+	if err != nil {
+		return ContinuityPacket{}, err
+	}
 	if lastBeat == "" && nextAction == "" && openLoops == nil {
 		return ContinuityPacket{}, fmt.Errorf("continuity packet has no supported fields")
 	}
-	return ContinuityPacket{LastBeat: lastBeat, OpenLoops: openLoops, NextAction: nextAction}, nil
+	return ContinuityPacket{LastBeat: lastBeat, OpenLoops: openLoops, NextAction: nextAction, Title: title}, nil
 }
 
 func continuityObject(candidate []byte) ([]byte, error) {
@@ -241,8 +246,32 @@ func ValidateContinuityPacket(packet *ContinuityPacket) error {
 		return fmt.Errorf("open_loops must contain at most %d items", maxContinuityOpenLoops)
 	}
 	packet.OpenLoops = loops
+	packet.Title = normalizeChapterTitle(packet.Title)
 	return nil
 }
+
+const maxChapterTitleRunes = 24
+
+// normalizeChapterTitle 规整模型给出的章节短标题：去掉“第N章”前缀、书名号/引号与结尾标点，
+// 超过上限时截断；结果为空表示不采用该标题（章节沿用默认“第N章”）。
+func normalizeChapterTitle(value string) string {
+	title := strings.TrimSpace(value)
+	title = strings.Trim(title, "《》\"'“”‘’「」『』【】[]()（） ")
+	title = strings.TrimSpace(chapterTitlePrefixPattern.ReplaceAllString(title, ""))
+	title = strings.Trim(title, "《》\"'“”‘’「」『』【】[]()（） ")
+	title = strings.TrimRight(title, "。！？!?.，,；;：:、")
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return ""
+	}
+	runes := []rune(title)
+	if len(runes) > maxChapterTitleRunes {
+		title = strings.TrimSpace(string(runes[:maxChapterTitleRunes]))
+	}
+	return title
+}
+
+var chapterTitlePrefixPattern = regexp.MustCompile(`^第\s*[0-9０-９零〇一二三四五六七八九十百两]+\s*章\s*[：:、.．\-—]?\s*`)
 
 func ValidateContinuityPacketAgainstDraft(packet *ContinuityPacket, draft string) error {
 	if strings.TrimSpace(draft) == "" {

@@ -290,3 +290,40 @@ func TestContinuityExtractorDoesNotReplacePacketOnFailure(t *testing.T) {
 		t.Fatalf("continuity changed: %#v", got.Continuity)
 	}
 }
+
+func TestContinuityExtractorDecodesAndNormalizesTitle(t *testing.T) {
+	llm := &continuityExtractorLLM{responses: []string{`{"last_beat":"主角推开密门。","open_loops":[],"next_action":"主角跨入密门。","title":"《第3章 密门之后！》"}`}}
+	got, err := NewContinuityExtractor(llm).Extract(context.Background(), &GenerationState{Draft: "主角推开密门。主角跨入密门。"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Continuity.Title != "密门之后" {
+		t.Fatalf("title = %q, want 密门之后", got.Continuity.Title)
+	}
+}
+
+func TestNormalizeChapterTitleStripsDecorationsAndCapsLength(t *testing.T) {
+	for _, test := range []struct {
+		input string
+		want  string
+	}{
+		{input: "  密门之后  ", want: "密门之后"},
+		{input: "第十二章：血书现世。", want: "血书现世"},
+		{input: "第 7 章 - 破局", want: "破局"},
+		{input: "「祭坛之下」", want: "祭坛之下"},
+		{input: "第3章", want: ""},
+		{input: "   ", want: ""},
+		{input: strings.Repeat("字", maxChapterTitleRunes+10), want: strings.Repeat("字", maxChapterTitleRunes)},
+	} {
+		if got := normalizeChapterTitle(test.input); got != test.want {
+			t.Fatalf("normalizeChapterTitle(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestContinuityPacketTitleDoesNotAffectIsEmpty(t *testing.T) {
+	packet := ContinuityPacket{Title: "仅标题"}
+	if !packet.IsEmpty() {
+		t.Fatal("packet with only Title must still be considered empty")
+	}
+}

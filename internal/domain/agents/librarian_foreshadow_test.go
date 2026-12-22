@@ -85,7 +85,7 @@ func TestLibrarianInjectsOpenForeshadowsDeterministically(t *testing.T) {
 	}
 }
 
-func TestLibrarianForeshadowInjectionCapsOldestEntries(t *testing.T) {
+func TestLibrarianForeshadowInjectionPrefersOldestEntries(t *testing.T) {
 	store := &foreshadowVectorStoreFake{
 		librarianVectorStoreFake: librarianVectorStoreFake{results: [][]memory.SearchResult{{}}},
 	}
@@ -112,12 +112,19 @@ func TestLibrarianForeshadowInjectionCapsOldestEntries(t *testing.T) {
 	if got := strings.Count(result.Context, "伏笔线索"); got != maxInjectedForeshadows {
 		t.Fatalf("injected foreshadows = %d, want %d", got, maxInjectedForeshadows)
 	}
-	// 超过上限时保留最新的（章节序号最大的）伏笔。
+	// 超过上限时优先保留最早埋设的伏笔，同时给最新几条留出名额。
+	if !strings.Contains(result.Context, "[第1章埋设] 伏笔线索") {
+		t.Fatalf("oldest foreshadow missing: %s", result.Context)
+	}
 	if !strings.Contains(result.Context, "[第15章埋设] 伏笔线索") {
 		t.Fatalf("latest foreshadow missing: %s", result.Context)
 	}
-	if strings.Contains(result.Context, "[第1章埋设] 伏笔线索") {
-		t.Fatalf("oldest foreshadow should be dropped: %s", result.Context)
+	if strings.Contains(result.Context, "[第10章埋设] 伏笔线索") {
+		t.Fatalf("middle foreshadow should be dropped: %s", result.Context)
+	}
+	// 保持从旧到新的顺序，便于模型按时间线理解伏笔。
+	if strings.Index(result.Context, "[第1章埋设]") > strings.Index(result.Context, "[第15章埋设]") {
+		t.Fatalf("foreshadow order should be oldest to newest: %s", result.Context)
 	}
 }
 

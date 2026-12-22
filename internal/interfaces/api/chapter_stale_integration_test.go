@@ -486,3 +486,86 @@ func TestSaveEventCreatesConsecutiveNewChapters(t *testing.T) {
 		t.Fatalf("chapter3 = %#v err=%v want id %d", ch3, err, ids[1])
 	}
 }
+
+func TestNewChapterSaveAppliesGeneratedTitle(t *testing.T) {
+	client, ctx := openEventTestClient(t)
+	novelRow := createEventTestNovel(t, ctx, client)
+	store := &entGenerationChapterStore{client: client}
+	target, err := store.Prepare(ctx, novelRow.ID, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &agents.GenerationState{
+		GenerationID: "title-generation",
+		Draft:        validGeneratedContent(),
+		IsApproved:   true,
+		Continuity:   agents.ContinuityPacket{LastBeat: "结尾", NextAction: "下一步", Title: "密门之后"},
+	}
+	state.Draft += "结尾下一步"
+	chapterID, err := store.Save(ctx, target, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := client.Chapter.Get(ctx, chapterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Title != "密门之后" {
+		t.Fatalf("created title = %q, want 密门之后", created.Title)
+	}
+}
+
+func TestRegeneratedChapterTitleKeepsUserRenamedTitle(t *testing.T) {
+	client, ctx := openEventTestClient(t)
+	novelRow, chapters := createStaleTestNovel(t, ctx, client, "title-rename", 1)
+	store := &entGenerationChapterStore{client: client}
+	target, err := store.Prepare(ctx, novelRow.ID, chapters[1].ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &agents.GenerationState{
+		GenerationID: "title-regenerate",
+		Draft:        validGeneratedContent(),
+		IsApproved:   true,
+		Continuity:   agents.ContinuityPacket{LastBeat: "结尾", NextAction: "下一步", Title: "模型标题"},
+	}
+	state.Draft += "结尾下一步"
+	// 该章标题仍是默认“第1章”：重新生成时采用模型标题。
+	if _, err := store.Save(ctx, target, state); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := client.Chapter.Get(ctx, chapters[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Title != "模型标题" {
+		t.Fatalf("regenerated default title = %q, want 模型标题", updated.Title)
+	}
+
+	// 用户手工改名后再次重新生成：标题不被覆盖。
+	renamed := "我改的标题"
+	if _, err := updateChapterWithIntegrity(ctx, client, chapters[1].ID, UpdateChapterRequest{Title: &renamed}); err != nil {
+		t.Fatal(err)
+	}
+	target2, err := store.Prepare(ctx, novelRow.ID, chapters[1].ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state2 := &agents.GenerationState{
+		GenerationID: "title-regenerate-2",
+		Draft:        validGeneratedContent(),
+		IsApproved:   true,
+		Continuity:   agents.ContinuityPacket{LastBeat: "结尾", NextAction: "下一步", Title: "另一个模型标题"},
+	}
+	state2.Draft += "结尾下一步"
+	if _, err := store.Save(ctx, target2, state2); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := client.Chapter.Get(ctx, chapters[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Title != renamed {
+		t.Fatalf("renamed title = %q, want %q (must not be overwritten)", kept.Title, renamed)
+	}
+}

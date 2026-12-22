@@ -57,6 +57,7 @@ var environmentKeys = []string{
 	"LLM_EMBEDDING_API_KEY",
 	"LLM_EMBEDDING_BASE_URL",
 	"LLM_EMBEDDING_MODEL",
+	"LLM_EMBEDDING_BATCH_SIZE",
 	"LLM_EMBEDDING_TIMEOUT",
 	"RAG_MIN_SIMILARITY",
 	"RAG_CANDIDATE_LIMIT",
@@ -241,15 +242,16 @@ func TestLoadConfigRejectsInvalidReviewerTemperature(t *testing.T) {
 func TestLoadConfigReadsEnvironmentWithoutConfigFile(t *testing.T) {
 	unsetTestEnvironment(t)
 	values := map[string]string{
-		"LLM_CHAT_API_KEY":       "env-chat-key",
-		"LLM_CHAT_BASE_URL":      "https://env-chat.example/v1",
-		"LLM_CHAT_MODEL":         "env-chat-model",
-		"LLM_CHAT_MAX_TOKENS":    "4096",
-		"LLM_CHAT_TIMEOUT":       "45s",
-		"LLM_EMBEDDING_API_KEY":  "env-embedding-key",
-		"LLM_EMBEDDING_BASE_URL": "https://env-embedding.example/v1",
-		"LLM_EMBEDDING_MODEL":    "env-embedding-model",
-		"LLM_EMBEDDING_TIMEOUT":  "20s",
+		"LLM_CHAT_API_KEY":         "env-chat-key",
+		"LLM_CHAT_BASE_URL":        "https://env-chat.example/v1",
+		"LLM_CHAT_MODEL":           "env-chat-model",
+		"LLM_CHAT_MAX_TOKENS":      "4096",
+		"LLM_CHAT_TIMEOUT":         "45s",
+		"LLM_EMBEDDING_API_KEY":    "env-embedding-key",
+		"LLM_EMBEDDING_BASE_URL":   "https://env-embedding.example/v1",
+		"LLM_EMBEDDING_MODEL":      "env-embedding-model",
+		"LLM_EMBEDDING_BATCH_SIZE": "8",
+		"LLM_EMBEDDING_TIMEOUT":    "20s",
 	}
 	for key, value := range values {
 		t.Setenv(key, value)
@@ -265,7 +267,8 @@ func TestLoadConfigReadsEnvironmentWithoutConfigFile(t *testing.T) {
 		t.Fatalf("chat env config = %#v", cfg.LLM.Chat)
 	}
 	if cfg.LLM.Embedding.APIKey != "env-embedding-key" ||
-		cfg.LLM.Embedding.Timeout != 20*time.Second {
+		cfg.LLM.Embedding.Timeout != 20*time.Second ||
+		cfg.LLM.Embedding.BatchSize != 8 {
 		t.Fatalf("embedding env config = %#v", cfg.LLM.Embedding)
 	}
 }

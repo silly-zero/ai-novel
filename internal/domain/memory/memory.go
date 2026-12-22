@@ -65,6 +65,20 @@ type ForeshadowStore interface {
 	ListForeshadows(ctx context.Context, novelID string, beforeChapterIndex int) ([]ForeshadowEntry, error)
 }
 
+// ForeshadowResolution 表示一条伏笔已在某章正文中被回收（解答/兑现/收束）。
+// ResolvedChapter 是回收章节的序号（用于展示），ChapterID 是回收章节的 ID（用于章节修改/删除时精确回滚）。
+type ForeshadowResolution struct {
+	ID              string
+	ResolvedChapter int
+	ChapterID       string
+}
+
+// ForeshadowResolver 是伏笔台账的可选写能力：实现该接口的 VectorStore 可以把被正文回收的伏笔
+// 标记为 resolved，后续 Librarian 不再把它当作“未回收伏笔”注入。
+type ForeshadowResolver interface {
+	ResolveForeshadows(ctx context.Context, novelID string, resolutions []ForeshadowResolution) error
+}
+
 // ChapterSummary 是一章的剧情摘要（memoryentry.metadata.type = plot_summary）。
 type ChapterSummary struct {
 	ChapterIndex int

@@ -200,3 +200,61 @@ func hasGeneratedContentIssue(issues []GeneratedContentIssue, code string) bool 
 	}
 	return false
 }
+
+func TestFindCrossChapterRepeatsDetectsNearDuplicateChapter(t *testing.T) {
+	// 历史章节：一段 3000 字的正文。
+	base := "林云推开石门，火光映出墙上的古老符文。他低声念出咒文，石门缓缓开启，露出通往地下的阶梯。"
+	previous := strings.Repeat(base, 40)
+	draft := previous // 新草稿几乎逐字复写上一章
+
+	matches := FindCrossChapterRepeats(draft, []string{previous})
+	if len(matches) != 1 {
+		t.Fatalf("matches = %#v, want 1", matches)
+	}
+	if matches[0].ChapterIndex != 1 || matches[0].Ratio < crossChapterRepeatRatio {
+		t.Fatalf("match = %#v, want chapter 1 with high ratio", matches[0])
+	}
+	critique := CrossChapterRepeatCritique(matches)
+	if !strings.Contains(critique, "第1章") || !strings.Contains(critique, "重复") {
+		t.Fatalf("critique = %q", critique)
+	}
+}
+
+func TestFindCrossChapterRepeatsIgnoresDistinctChapter(t *testing.T) {
+	previous := strings.Repeat("苏青在山门外等候，雪落满肩。", 60)
+	draft := strings.Repeat("林云踏上通往祭坛的石阶，两侧火把依次燃起，祭坛中央悬浮着一枚黑色令牌。", 60)
+
+	if matches := FindCrossChapterRepeats(draft, []string{previous}); len(matches) != 0 {
+		t.Fatalf("matches = %#v, want none for distinct content", matches)
+	}
+	if critique := CrossChapterRepeatCritique(nil); critique != "" {
+		t.Fatalf("critique = %q, want empty", critique)
+	}
+}
+
+func TestFindCrossChapterRepeatsSkipsShortDraftOrEmptyHistory(t *testing.T) {
+	if matches := FindCrossChapterRepeats("太短了", []string{strings.Repeat("正文。", 2000)}); matches != nil {
+		t.Fatalf("short draft matches = %#v, want nil", matches)
+	}
+	draft := strings.Repeat("林云推开石门，火光映出墙上的古老符文。", 60)
+	if matches := FindCrossChapterRepeats(draft, nil); matches != nil {
+		t.Fatalf("empty history matches = %#v, want nil", matches)
+	}
+}
+
+func TestFindCrossChapterRepeatsReportsMostSimilarChaptersInOrder(t *testing.T) {
+	shared := strings.Repeat("林云推开石门，火光映出墙上的古老符文。", 60)
+	chapter1 := shared + strings.Repeat("无关内容甲。", 200)
+	chapter2 := strings.Repeat("另一段完全不同的叙述，讲的是苏青在山门外等候。", 80)
+	draft := shared + strings.Repeat("新的一段独有的推进内容，讲述祭坛上的黑色令牌。", 40)
+
+	matches := FindCrossChapterRepeats(draft, []string{chapter1, chapter2})
+	if len(matches) == 0 || matches[0].ChapterIndex != 1 {
+		t.Fatalf("matches = %#v, want chapter 1 first", matches)
+	}
+	for _, match := range matches {
+		if match.ChapterIndex == 2 {
+			t.Fatalf("distinct chapter 2 reported as repeat: %#v", matches)
+		}
+	}
+}

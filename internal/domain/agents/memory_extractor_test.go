@@ -73,3 +73,63 @@ func TestChapterMemoryExtractorRejectsOverlongFacts(t *testing.T) {
 		t.Fatalf("error = %v, want MemoryStructuredError", err)
 	}
 }
+
+func TestChapterMemoryExtractorResolvesForeshadowsWithEvidence(t *testing.T) {
+	draft := "他在山洞里捡到一枚戒指，戒指上刻着古老的符文。老人说，那枚戒指本是师父的遗物。"
+	llm := &queuedStructuredLLM{responses: []string{
+		`{"summary":"主角得到戒指","facts":[{"type":"event","content":"捡到戒指","evidence":"捡到一枚戒指"}],"resolved_foreshadows":[{"index":1,"evidence":"那枚戒指本是师父的遗物"}]}`,
+	}}
+	extractor := NewChapterMemoryExtractor(llm)
+	candidates := []ForeshadowCandidate{{ID: "11", Content: "戒指来历不明"}}
+
+	extraction, err := extractor.ExtractWithForeshadows(context.Background(), draft, candidates)
+	if err != nil {
+		t.Fatalf("ExtractWithForeshadows returned error: %v", err)
+	}
+	if len(extraction.ResolvedForeshadows) != 1 || extraction.ResolvedForeshadows[0].Index != 1 {
+		t.Fatalf("resolved = %#v, want one resolution for index 1", extraction.ResolvedForeshadows)
+	}
+	if !strings.Contains(llm.users[0], "【待回收伏笔】") || !strings.Contains(llm.users[0], "1. 戒指来历不明") {
+		t.Fatalf("prompt missing foreshadow candidates: %s", llm.users[0])
+	}
+}
+
+func TestChapterMemoryExtractorDropsUnsupportedForeshadowClaims(t *testing.T) {
+	draft := "他在山洞里捡到一枚戒指。"
+	llm := &queuedStructuredLLM{responses: []string{
+		// index 越界、evidence 不在正文中、evidence 为空、只给编号：都应被静默丢弃，而不是触发修复或失败。
+		`{"summary":"摘要","facts":[],"resolved_foreshadows":[{"index":5,"evidence":"捡到一枚戒指"},{"index":1,"evidence":"编造的原文"},{"index":1,"evidence":""},{"index":1},1]}`,
+	}}
+	extractor := NewChapterMemoryExtractor(llm)
+	candidates := []ForeshadowCandidate{{ID: "11", Content: "戒指来历不明"}}
+
+	extraction, err := extractor.ExtractWithForeshadows(context.Background(), draft, candidates)
+	if err != nil {
+		t.Fatalf("ExtractWithForeshadows returned error: %v", err)
+	}
+	if llm.calls != 1 {
+		t.Fatalf("calls = %d, want 1 (unsupported claims must not trigger repair)", llm.calls)
+	}
+	if len(extraction.ResolvedForeshadows) != 0 {
+		t.Fatalf("resolved = %#v, want none after filtering", extraction.ResolvedForeshadows)
+	}
+}
+
+func TestChapterMemoryExtractorWithoutCandidatesIgnoresResolutions(t *testing.T) {
+	draft := "他在山洞里捡到一枚戒指。"
+	llm := &queuedStructuredLLM{responses: []string{
+		`{"summary":"摘要","facts":[],"resolved_foreshadows":[{"index":1,"evidence":"捡到一枚戒指"}]}`,
+	}}
+	extractor := NewChapterMemoryExtractor(llm)
+
+	extraction, err := extractor.Extract(context.Background(), draft)
+	if err != nil {
+		t.Fatalf("Extract returned error: %v", err)
+	}
+	if len(extraction.ResolvedForeshadows) != 0 {
+		t.Fatalf("resolved = %#v, want none without candidates", extraction.ResolvedForeshadows)
+	}
+	if !strings.Contains(llm.users[0], "【待回收伏笔】\n（无）") {
+		t.Fatalf("prompt missing empty foreshadow section: %s", llm.users[0])
+	}
+}

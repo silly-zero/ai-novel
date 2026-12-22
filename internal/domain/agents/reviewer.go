@@ -63,6 +63,7 @@ const (
 	reviewerAreaContractMustNotHappen       reviewerArea = "contract_must_not_happen"
 	reviewerAreaCanonConflict               reviewerArea = "canon_conflict"
 	reviewerAreaMainlineNextEarlyCompletion reviewerArea = "mainline_next_early_completion"
+	reviewerAreaCrossChapterRepeat          reviewerArea = "cross_chapter_repeat"
 )
 
 type reviewerValidationError struct {
@@ -218,6 +219,7 @@ func (e *reviewerEmptyDraftError) SafeDiagnosticCode() string {
 
 func (r *ReviewerAgent) Run(ctx context.Context, state *GenerationState) (*GenerationState, error) {
 	state.ReviewFailureArea = ""
+	state.ReviewDegraded = false
 	if strings.TrimSpace(state.Draft) == "" {
 		return state, &reviewerEmptyDraftError{}
 	}
@@ -258,6 +260,7 @@ func (r *ReviewerAgent) Run(ctx context.Context, state *GenerationState) (*Gener
 			state.CanonAssessment = nil
 			state.MainlineAssessment = MainlineAssessment{}
 			state.ReviewFailureArea = ""
+			state.ReviewDegraded = true
 			state.IsApproved = true
 			state.Critique = ""
 			return state, nil
@@ -290,6 +293,21 @@ func (r *ReviewerAgent) Run(ctx context.Context, state *GenerationState) (*Gener
 	state.MainlineAssessment = result.MainlineAssessment
 	state.ReviewFailureArea = reviewFailureArea(result)
 	state.IsApproved = result.Passed && result.ContinuityPassed && result.ContractPassed && result.CanonPassed && result.MainlinePassed
+	// 跨章重复检测：确定性比较新草稿与最近章节正文的 n-gram 重合度。
+	// 模型审查员通常只看到本章草稿，无法发现“把上一章桥段换皮重写一遍”这类问题；
+	// 重合度超阈值时视为不通过并给出可执行的改写意见，让 Writer 重新生成。
+	repeatMatches := FindCrossChapterRepeats(state.Draft, state.RecentChapterTexts)
+	if repeatCritique := CrossChapterRepeatCritique(repeatMatches); repeatCritique != "" {
+		state.IsApproved = false
+		if state.ReviewFailureArea == "" {
+			state.ReviewFailureArea = string(reviewerAreaCrossChapterRepeat)
+		}
+		if critique != "" {
+			critique = boundedText(critique+"\n"+repeatCritique, maxReviewerFeedbackRunes)
+		} else {
+			critique = boundedText(repeatCritique, maxReviewerFeedbackRunes)
+		}
+	}
 	state.Critique = critique
 	return state, nil
 }

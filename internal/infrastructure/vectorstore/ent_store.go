@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"entgo.io/ent/dialect/sql"
@@ -161,6 +162,67 @@ func (s *EntVectorStore) ListForeshadows(
 		})
 	}
 	return entries, nil
+}
+
+// ResolveForeshadows 把已被正文回收的伏笔标记为 resolved，并记录回收章节。
+// 已 resolved 的条目不会重复写入；不存在的 ID 静默忽略，避免重试派生时因条目已被删除而失败。
+func (s *EntVectorStore) ResolveForeshadows(
+	ctx context.Context,
+	novelID string,
+	resolutions []memory.ForeshadowResolution,
+) error {
+	if len(resolutions) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ids := make([]int, 0, len(resolutions))
+	resolutionByID := make(map[int]memory.ForeshadowResolution, len(resolutions))
+	for _, resolution := range resolutions {
+		id, err := strconv.Atoi(strings.TrimSpace(resolution.ID))
+		if err != nil || id <= 0 {
+			continue
+		}
+		if _, exists := resolutionByID[id]; exists {
+			continue
+		}
+		ids = append(ids, id)
+		resolutionByID[id] = resolution
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := s.client.MemoryEntry.Query().
+		Where(
+			memoryentry.NovelID(novelID),
+			memoryentry.IDIn(ids...),
+		).
+		All(ctx)
+	if err != nil {
+		return fmt.Errorf("query foreshadow memories for resolution: %w", err)
+	}
+	for _, row := range rows {
+		metadata := make(map[string]any, len(row.Metadata)+3)
+		for key, value := range row.Metadata {
+			metadata[key] = value
+		}
+		if status, _ := metadata["foreshadow_status"].(string); strings.TrimSpace(status) == memory.ForeshadowStatusResolved {
+			continue
+		}
+		metadata["foreshadow_status"] = memory.ForeshadowStatusResolved
+		resolution := resolutionByID[row.ID]
+		if resolution.ResolvedChapter > 0 {
+			metadata["foreshadow_resolved_chapter"] = resolution.ResolvedChapter
+		}
+		if chapterID := strings.TrimSpace(resolution.ChapterID); chapterID != "" {
+			metadata["foreshadow_resolved_chapter_id"] = chapterID
+		}
+		if err := s.client.MemoryEntry.UpdateOneID(row.ID).SetMetadata(metadata).Exec(ctx); err != nil {
+			return fmt.Errorf("resolve foreshadow memory: %w", err)
+		}
+	}
+	return nil
 }
 
 // ListChapterSummaries 返回当前章之前、按章节序号从旧到新排列的 plot_summary 摘要。
