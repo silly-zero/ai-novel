@@ -52,6 +52,9 @@ func (e *ContinuityExtractor) Extract(ctx context.Context, state *GenerationStat
 	return state, nil
 }
 
+// DeriveBatchContinuity 在没有结构化接力包时，从正文结尾确定性地截取一段接力文本。
+// 取结尾不超过 maxContinuityTextRunes 的连续原文（约若干完整句子），而不是只取最后一句：
+// 最后一句常常只是收尾动作，缺少“谁在什么处境、正要做什么”，模型据此续写容易接不上现场。
 func DeriveBatchContinuity(draft string) ContinuityPacket {
 	draft = strings.TrimSpace(draft)
 	if draft == "" {
@@ -60,26 +63,22 @@ func DeriveBatchContinuity(draft string) ContinuityPacket {
 	runes := []rune(draft)
 	end := len(runes)
 	start := 0
-	lastBoundary := -1
-	for index := end - 1; index >= 0; index-- {
-		if strings.ContainsRune("。！？.!?；;", runes[index]) {
-			lastBoundary = index
-			break
-		}
-	}
-	if lastBoundary >= 0 && lastBoundary == end-1 {
-		end = lastBoundary + 1
-		for index := end - 2; index >= 0; index-- {
-			if strings.ContainsRune("。！？.!?；;", runes[index]) {
+	// 只有正文超过窗口上限、需要截取时才做起点对齐与兜底；
+	// 正文本身就在窗口内时整段返回，不改变原有行为。
+	if end > maxContinuityTextRunes {
+		start = end - maxContinuityTextRunes
+		// 窗口起点落在句子中间时，向后对齐到下一个句子起点，避免接力文本从半句开始。
+		for index := start; index < end-1; index++ {
+			if strings.ContainsRune("。！？.!?；;\n", runes[index]) {
 				start = index + 1
 				break
 			}
 		}
-	} else if lastBoundary >= 0 {
-		start = lastBoundary + 1
-	}
-	if end-start > maxContinuityTextRunes {
-		start = end - maxContinuityTextRunes
+		// 对齐后剩余片段过短（例如只剩末尾几个字），说明这个窗口里几乎没有完整句子，
+		// 退回到取最后一个完整句子，保证接力文本有足够语义。
+		if end-start < minContinuityHandoffRunes {
+			start = lastContinuitySentenceStart(runes)
+		}
 	}
 	handoff := strings.TrimSpace(string(runes[start:end]))
 	if handoff == "" {
@@ -90,6 +89,36 @@ func DeriveBatchContinuity(draft string) ContinuityPacket {
 		OpenLoops:  []string{},
 		NextAction: handoff,
 	}
+}
+
+// minContinuityHandoffRunes 是兜底接力文本的最小长度；低于它时退回取最后一个完整句子。
+const minContinuityHandoffRunes = 20
+
+// lastContinuitySentenceStart 返回正文最后一个完整句子（以句末标点结尾的片段）的起点。
+// 找不到完整句子时返回 0，让调用方保留整段文本。
+func lastContinuitySentenceStart(runes []rune) int {
+	end := len(runes)
+	if end == 0 {
+		return 0
+	}
+	lastBoundary := -1
+	for index := end - 1; index >= 0; index-- {
+		if strings.ContainsRune("。！？.!?；;", runes[index]) {
+			lastBoundary = index
+			break
+		}
+	}
+	if lastBoundary < 0 {
+		return 0
+	}
+	start := lastBoundary + 1
+	for index := lastBoundary - 1; index >= 0; index-- {
+		if strings.ContainsRune("。！？.!?；;", runes[index]) {
+			start = index + 1
+			break
+		}
+	}
+	return start
 }
 func isContinuityStructuredFailure(err error) bool {
 	var structuredErr *structuredResponseError

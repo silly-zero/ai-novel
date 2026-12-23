@@ -673,3 +673,22 @@ func TestWriterRunInjectsFailedReviewItemsOnRewrite(t *testing.T) {
 		t.Fatalf("passed items leaked into failed list: %s", llm.userPrompt)
 	}
 }
+
+func TestWriterSystemPromptIncludesAntiAIClichéAndReferencePriorityRules(t *testing.T) {
+	llm := &writerTestLLM{chunks: []string{"新正文"}}
+	state := &GenerationState{SceneCard: "场景", Context: "背景"}
+	if _, err := NewWriterAgent(llm).Run(context.Background(), state); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{
+		"不要把字段名、括号格式或整段资料原样写进正文",
+		"以本章契约和主线事件节拍为准",
+		"避免模板化 AI 腔",
+		"不要用排比堆砌辞藻",
+		"不要在章尾做总结、升华或点题",
+	} {
+		if !strings.Contains(llm.systemPrompt, rule) {
+			t.Fatalf("writer system prompt missing %q: %s", rule, llm.systemPrompt)
+		}
+	}
+}

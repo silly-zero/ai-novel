@@ -59,7 +59,10 @@ type entGenerationChapterStore struct {
 	client *ent.Client
 }
 
-const maxPreviousChapterTailRunes = 500
+// maxPreviousChapterTailRunes 是注入下一章的上一章结尾原文长度上限（rune）。
+// 500 字只有两段左右，Writer 往往接不上上一章的语感、节奏和现场细节；
+// 提高到 2000 字（约 4-5 段）对章首承接和文风连续帮助明显，成本只多几百 token。
+const maxPreviousChapterTailRunes = 2000
 
 // maxRecentChapterTexts 是跨章重复检测时回看的历史章节数量上限。
 const maxRecentChapterTexts = 3

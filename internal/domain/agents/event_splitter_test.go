@@ -86,3 +86,19 @@ func TestLongDraftChapterCountReturnsZeroWithinLimit(t *testing.T) {
 		t.Fatalf("count = %d, want 0", count)
 	}
 }
+
+func TestNearestEventBoundaryPrefersParagraphEndNearTarget(t *testing.T) {
+	// 窗口 900-1200（宽 300，折扣 90）：目标 1000，句子边界 1000 与段落边界 1050。
+	// 段落边界距离 50 折后为 -40，应优先于句子边界。
+	if got := nearestEventBoundary([]eventBoundary{{offset: 1000}, {offset: 1050, paragraphEnd: true}, {offset: 1100}}, 900, 1200, 1000); got != 1050 {
+		t.Fatalf("boundary = %d, want paragraph end 1050", got)
+	}
+	// 段落边界超出窗口时只能选句子边界。
+	if got := nearestEventBoundary([]eventBoundary{{offset: 1000}, {offset: 1300, paragraphEnd: true}}, 900, 1200, 1000); got != 1000 {
+		t.Fatalf("boundary = %d, want sentence end 1000", got)
+	}
+	// 段落边界远到超出折扣（90）时，仍选更近的句子边界。
+	if got := nearestEventBoundary([]eventBoundary{{offset: 1000}, {offset: 1180, paragraphEnd: true}}, 900, 1200, 1000); got != 1000 {
+		t.Fatalf("boundary = %d, want sentence end 1000", got)
+	}
+}

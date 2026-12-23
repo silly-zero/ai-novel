@@ -3592,6 +3592,28 @@ func TestClassifyGenerationResultHasNoReviewWarningWhenApproved(t *testing.T) {
 	}
 }
 
+func TestReviewDegradedSurfacesUnreviewedWarning(t *testing.T) {
+	result := classifyGenerationResult(
+		"generation-1",
+		nil,
+		nil,
+		&agents.GenerationState{
+			Draft:          "完整正文",
+			IsApproved:     true,
+			ReviewDegraded: true,
+		},
+	)
+	if result.Status != generationStatusSuccess {
+		t.Fatalf("status = %s, want success", result.Status)
+	}
+	if result.ReviewWarning != "正文已保存，但未经模型审查（审查结果格式异常），建议人工检查" {
+		t.Fatalf("review warning = %q", result.ReviewWarning)
+	}
+	if result.Message != result.ReviewWarning {
+		t.Fatalf("message = %q, want review warning", result.Message)
+	}
+}
+
 func TestReviewExhaustedWarningUsesSafeAreaLabelOnly(t *testing.T) {
 	for area, want := range map[string]string{
 		"contract_goal":                  "未达到本章目标",

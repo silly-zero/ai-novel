@@ -90,3 +90,16 @@ type ChapterSummary struct {
 type ChapterSummaryStore interface {
 	ListChapterSummaries(ctx context.Context, novelID string, beforeChapterIndex int) ([]ChapterSummary, error)
 }
+
+// KeywordMemoryStore 是可选存储能力：按实体名/关键词在当前章之前的记忆正文中做确定性命中，
+// 不依赖向量相似度。专有名词（人名、地名、招式名）在 embedding 空间里区分度差，
+// 纯向量检索容易漏掉关键前情；这里作为向量召回的补充，把命中关键词的旧记忆稳定捞回来。
+type KeywordMemoryStore interface {
+	SearchByKeywords(
+		ctx context.Context,
+		novelID string,
+		keywords []string,
+		beforeChapterIndex int,
+		limit int,
+	) ([]SearchResult, error)
+}

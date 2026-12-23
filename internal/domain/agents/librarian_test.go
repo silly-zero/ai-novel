@@ -1405,3 +1405,79 @@ func TestDeterministicEntityCandidatesSkipsAmbiguousAlias(t *testing.T) {
 		}
 	}
 }
+
+type librarianKeywordVectorStoreFake struct {
+	librarianVectorStoreFake
+	keywordResults []memory.SearchResult
+	keywordCalls   []librarianKeywordCall
+}
+
+type librarianKeywordCall struct {
+	novelID  string
+	keywords []string
+	before   int
+	limit    int
+}
+
+func (f *librarianKeywordVectorStoreFake) SearchByKeywords(
+	_ context.Context,
+	novelID string,
+	keywords []string,
+	beforeChapterIndex int,
+	limit int,
+) ([]memory.SearchResult, error) {
+	f.keywordCalls = append(f.keywordCalls, librarianKeywordCall{
+		novelID:  novelID,
+		keywords: append([]string(nil), keywords...),
+		before:   beforeChapterIndex,
+		limit:    limit,
+	})
+	return f.keywordResults, nil
+}
+
+func TestLibrarianMergesKeywordMemoryHitsIntoContext(t *testing.T) {
+	lin := &domain.Character{ID: "lin", Name: "林云", Aliases: []string{"林师兄"}}
+	store := &librarianKeywordVectorStoreFake{
+		librarianVectorStoreFake: librarianVectorStoreFake{
+			results: [][]memory.SearchResult{{}},
+		},
+		keywordResults: []memory.SearchResult{
+			{Entry: &memory.MemoryEntry{ID: "k1", Content: "林云曾在青云山得到血书", Metadata: map[string]any{"type": "event"}}, Score: 2},
+		},
+	}
+	agent := NewLibrarianAgent(
+		librarianLLMFake{response: `{"character_names":[],"world_settings":[],"search_queries":["query"]}`},
+		&librarianEmbedderFake{vectors: [][]float32{{1}}},
+		store,
+		&librarianCharacterRepositoryFake{characters: []*domain.Character{lin}},
+		nil,
+		librarianTestConfig(),
+	)
+	state := &GenerationState{NovelID: "novel", ChapterIndex: 4, SceneCard: "林云登场"}
+
+	result, err := agent.Run(context.Background(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.keywordCalls) != 1 || store.keywordCalls[0].before != 4 {
+		t.Fatalf("keyword calls = %#v", store.keywordCalls)
+	}
+	wantKeywords := []string{"林云", "林师兄"}
+	if !reflect.DeepEqual(store.keywordCalls[0].keywords, wantKeywords) {
+		t.Fatalf("keywords = %#v, want %#v", store.keywordCalls[0].keywords, wantKeywords)
+	}
+	if !strings.Contains(result.Context, "林云曾在青云山得到血书") {
+		t.Fatalf("Context missing keyword hit: %s", result.Context)
+	}
+}
+
+func TestKeywordMemorySimilarityOrdersByHitCount(t *testing.T) {
+	one := keywordMemorySimilarity(1)
+	two := keywordMemorySimilarity(2)
+	if !(one > 0 && one < 0.8) || !(two > one && two < 1) {
+		t.Fatalf("similarity mapping = %.3f, %.3f", one, two)
+	}
+	if keywordMemorySimilarity(0) != 0 {
+		t.Fatal("zero hits must map to zero")
+	}
+}

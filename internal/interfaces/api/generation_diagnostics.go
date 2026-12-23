@@ -445,11 +445,18 @@ func classifyGenerationResult(
 	}
 }
 
-// reviewExhaustedWarning 在审查重试耗尽但仍保存正文时，生成一条面向用户的提示，
-// 说明正文已保存但没有通过最终审查、问题区域在哪里，便于用户前往编辑页人工检查。
+// reviewExhaustedWarning 在审查重试耗尽但仍保存正文、或审查结构化协议失败被软通过时，
+// 生成一条面向用户的提示，说明正文已保存但没有通过最终审查，便于用户前往编辑页人工检查。
 // 不暴露审查员的原始 critique（可能包含正文内容或模型输出），只使用固定的安全区域描述。
 func reviewExhaustedWarning(state *agents.GenerationState) string {
-	if state == nil || !state.SaveEligible || state.IsApproved {
+	if state == nil {
+		return ""
+	}
+	// 审查结构化协议失败被软通过：正文已保存但实际没有经过模型质量审查，必须明确提示，不能静默放行。
+	if state.ReviewDegraded {
+		return "正文已保存，但未经模型审查（审查结果格式异常），建议人工检查"
+	}
+	if !state.SaveEligible || state.IsApproved {
 		return ""
 	}
 	area := reviewAreaLabel(state.ReviewFailureArea)

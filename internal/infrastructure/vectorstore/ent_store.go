@@ -357,3 +357,78 @@ func (s *EntVectorStore) candidateIDs(
 	}
 	return ids, nil
 }
+
+// SearchByKeywords 按关键词在当前章之前的记忆正文中做确定性命中（不依赖向量相似度）。
+// 命中数按关键词数量计分：命中越多分越高；同分时新记忆优先（与向量检索排序一致）。
+// 只在库内按 ILIKE 预筛，再按章节边界过滤与关键词计数；同分排序依赖查询的 新→旧 顺序，
+// 用 sort.SliceStable 保留该顺序，避免把全部正文读进内存后乱序。
+func (s *EntVectorStore) SearchByKeywords(
+	ctx context.Context,
+	novelID string,
+	keywords []string,
+	beforeChapterIndex int,
+	limit int,
+) ([]memory.SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	keywords = normalizeKeywordQueries(keywords)
+	if len(keywords) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	predicates := make([]predicate.MemoryEntry, 0, len(keywords))
+	for _, keyword := range keywords {
+		predicates = append(predicates, memoryentry.ContentContainsFold(keyword))
+	}
+	query := s.client.MemoryEntry.Query().
+		Where(
+			memoryentry.NovelID(novelID),
+			memoryentry.Or(predicates...),
+		).
+		Order(
+			memoryentry.ByCreatedAt(sql.OrderDesc()),
+			memoryentry.ByID(sql.OrderDesc()),
+		)
+	if beforeChapterIndex > 0 {
+		query.Where(predicate.MemoryEntry(func(selector *sql.Selector) {
+			selector.Where(chapterBoundaryPredicate(
+				selector.C(memoryentry.FieldMetadata),
+				beforeChapterIndex,
+			))
+		}))
+	}
+	rows, err := query.All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query keyword memories: %w", err)
+	}
+	results := make([]memory.SearchResult, 0, len(rows))
+	for _, row := range rows {
+		entry := &memory.MemoryEntry{Metadata: row.Metadata}
+		if !memoryEntryWithinChapterBoundary(entry, memory.SearchOptions{BeforeChapterIndex: beforeChapterIndex}) {
+			continue
+		}
+		score := keywordHitScore(row.Content, keywords)
+		if score <= 0 {
+			continue
+		}
+		results = append(results, memory.SearchResult{
+			Entry: &memory.MemoryEntry{
+				ID:        fmt.Sprintf("%d", row.ID),
+				DedupeKey: row.DedupeKey,
+				NovelID:   row.NovelID,
+				Content:   row.Content,
+				Metadata:  row.Metadata,
+				Embedding: row.Embedding,
+			},
+			Score: score,
+		})
+	}
+	// 同分时保留查询返回的 新→旧 顺序（sort.SliceStable）。
+	sort.SliceStable(results, func(i, j int) bool {
+		return results[i].Score > results[j].Score
+	})
+	if len(results) > limit {
+		results = results[:limit]
+	}
+	return results, nil
+}

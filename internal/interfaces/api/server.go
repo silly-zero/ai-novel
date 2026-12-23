@@ -1870,7 +1870,8 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 					result.Message = fmt.Sprintf("因篇幅较长已自动拆为 %d 章", len(ids))
 				}
 				// 审查重试耗尽但仍保存：保留面向用户的问题提示，不覆盖已有的拆章说明，而是拼接在后面。
-				if result.ReviewWarning != "" {
+				// classifyGenerationResult 在单章成功时已把 Message 设为 ReviewWarning，此时不重复拼接。
+				if result.ReviewWarning != "" && result.Message != result.ReviewWarning {
 					if result.Message != "" {
 						result.Message += "；" + result.ReviewWarning
 					} else {

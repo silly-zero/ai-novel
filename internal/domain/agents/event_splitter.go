@@ -94,37 +94,53 @@ func LongDraftChapterCount(draft string) int {
 	return count
 }
 
-func eventDraftBoundaries(runes []rune) []int {
-	boundaries := make([]int, 0, len(runes)/100)
+// eventBoundary 是拆章候选边界：位置与类型。
+// 段落边界（空行）比句子边界更自然，距离相近时优先选段落边界，避免拆章点落在段落中间的句号上。
+type eventBoundary struct {
+	offset       int
+	paragraphEnd bool
+}
+
+func eventDraftBoundaries(runes []rune) []eventBoundary {
+	boundaries := make([]eventBoundary, 0, len(runes)/100)
 	for index, current := range runes {
 		end := index + 1
 		if current == '\n' && index > 0 && runes[index-1] == '\n' {
-			boundaries = append(boundaries, end)
+			boundaries = append(boundaries, eventBoundary{offset: end, paragraphEnd: true})
 			continue
 		}
 		if strings.ContainsRune("。！？!?；;…", current) {
 			for end < len(runes) && unicode.IsSpace(runes[end]) {
 				end++
 			}
-			boundaries = append(boundaries, end)
+			boundaries = append(boundaries, eventBoundary{offset: end})
 		}
 	}
 	return boundaries
 }
 
-func nearestEventBoundary(boundaries []int, minEnd, maxEnd, target int) int {
+// paragraphBoundaryPenaltyRatio 是段落边界在距离比较中的“折扣”，按候选窗口宽度计算：
+// 段落边界只要不比最优句子边界远出窗口宽度的 30%，就优先选它。
+// 用比例而非固定值，窗口越宽允许的偏移越大，避免为了段落边界大幅偏离均分目标。
+const paragraphBoundaryPenaltyRatio = 0.3
+
+func nearestEventBoundary(boundaries []eventBoundary, minEnd, maxEnd, target int) int {
 	best := 0
 	bestDistance := int(^uint(0) >> 1)
+	penalty := int(float64(maxEnd-minEnd) * paragraphBoundaryPenaltyRatio)
 	for _, boundary := range boundaries {
-		if boundary < minEnd || boundary > maxEnd {
+		if boundary.offset < minEnd || boundary.offset > maxEnd {
 			continue
 		}
-		distance := boundary - target
+		distance := boundary.offset - target
 		if distance < 0 {
 			distance = -distance
 		}
-		if distance < bestDistance || distance == bestDistance && boundary > best {
-			best = boundary
+		if boundary.paragraphEnd {
+			distance -= penalty
+		}
+		if distance < bestDistance || distance == bestDistance && boundary.offset > best {
+			best = boundary.offset
 			bestDistance = distance
 		}
 	}

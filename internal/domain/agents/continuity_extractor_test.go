@@ -327,3 +327,67 @@ func TestContinuityPacketTitleDoesNotAffectIsEmpty(t *testing.T) {
 		t.Fatal("packet with only Title must still be considered empty")
 	}
 }
+
+func TestDeriveBatchContinuityTakesTrailingSentenceRun(t *testing.T) {
+	draft := "第一段。第二段。第三段。最后一句停在门口。"
+	packet := DeriveBatchContinuity(draft)
+	if packet.LastBeat != draft || packet.NextAction != draft {
+		t.Fatalf("short draft handoff = %#v", packet)
+	}
+	if len(packet.OpenLoops) != 0 {
+		t.Fatalf("open loops = %#v", packet.OpenLoops)
+	}
+}
+
+func TestDeriveBatchContinuityKeepsWholeSentencesAtTail(t *testing.T) {
+	sentence := "他握紧刀柄站在门前，听见门后传来脚步声。"
+	draft := strings.Repeat(sentence, 40)
+	packet := DeriveBatchContinuity(draft)
+	if packet.LastBeat == "" || len([]rune(packet.LastBeat)) > maxContinuityTextRunes {
+		t.Fatalf("handoff length = %d", len([]rune(packet.LastBeat)))
+	}
+	if !strings.HasSuffix(draft, packet.LastBeat) {
+		t.Fatalf("handoff is not a draft suffix")
+	}
+	if !strings.HasPrefix(packet.LastBeat, "他握紧刀柄") {
+		t.Fatalf("handoff starts mid-sentence: %q", packet.LastBeat[:30])
+	}
+	if err := ValidateContinuityPacketAgainstDraft(&packet, draft); err != nil {
+		t.Fatalf("derived packet rejected: %v", err)
+	}
+}
+
+func TestDeriveBatchContinuityEmptyDraft(t *testing.T) {
+	if packet := DeriveBatchContinuity("  "); packet.LastBeat != "" || packet.NextAction != "" {
+		t.Fatalf("empty draft packet = %#v", packet)
+	}
+}
+
+func TestDeriveBatchContinuityFallsBackWhenAlignedWindowIsTooShort(t *testing.T) {
+	// 窗口起点落在长句中，对齐后只剩 1 个 rune（太短），应退回取包含该句在内的完整句子。
+	long := strings.Repeat("字", maxContinuityTextRunes-2)
+	draft := "前一句。" + long + "。x"
+	packet := DeriveBatchContinuity(draft)
+	if len([]rune(packet.LastBeat)) <= minContinuityHandoffRunes {
+		t.Fatalf("handoff too short: %q", packet.LastBeat)
+	}
+	if !strings.HasSuffix(draft, packet.LastBeat) || !strings.HasPrefix(packet.LastBeat, "字") {
+		t.Fatalf("handoff = %q", packet.LastBeat[:30])
+	}
+	if err := ValidateContinuityPacketAgainstDraft(&packet, draft); err != nil {
+		t.Fatalf("derived packet rejected: %v", err)
+	}
+}
+
+func TestLastContinuitySentenceStart(t *testing.T) {
+	runes := []rune("第一句。第二句！")
+	if got := lastContinuitySentenceStart(runes); got != 4 {
+		t.Fatalf("start = %d, want 4", got)
+	}
+	if got := lastContinuitySentenceStart([]rune("没有句号")); got != 0 {
+		t.Fatalf("start = %d, want 0", got)
+	}
+	if got := lastContinuitySentenceStart(nil); got != 0 {
+		t.Fatalf("start = %d, want 0", got)
+	}
+}

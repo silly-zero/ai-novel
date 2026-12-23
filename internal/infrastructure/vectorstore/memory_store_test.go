@@ -438,3 +438,41 @@ func TestMemoryVectorStoreForeshadowListAndResolve(t *testing.T) {
 		t.Fatalf("foreshadow 3 status = %q, want open", statusByID["3"])
 	}
 }
+
+func TestMemoryVectorStoreSearchByKeywordsRanksByHitCountAndBoundary(t *testing.T) {
+	store := NewMemoryVectorStore()
+	entries := []*memory.MemoryEntry{
+		{ID: "old-both", NovelID: "novel", Content: "林云在青云山得到血书", Metadata: map[string]any{"chapter_index": 1, "chapter_status": "Draft"}, Embedding: []float32{1}},
+		{ID: "old-one", NovelID: "novel", Content: "林云独自下山", Metadata: map[string]any{"chapter_index": 2, "chapter_status": "Draft"}, Embedding: []float32{1}},
+		{ID: "current", NovelID: "novel", Content: "林云青云山", Metadata: map[string]any{"chapter_index": 4, "chapter_status": "Draft"}, Embedding: []float32{1}},
+		{ID: "future", NovelID: "novel", Content: "林云青云山", Metadata: map[string]any{"chapter_index": 5, "chapter_status": "Draft"}, Embedding: []float32{1}},
+		{ID: "stale", NovelID: "novel", Content: "林云青云山", Metadata: map[string]any{"chapter_index": 1, "chapter_status": "Stale"}, Embedding: []float32{1}},
+		{ID: "other-novel", NovelID: "other", Content: "林云青云山", Metadata: map[string]any{"chapter_index": 1, "chapter_status": "Draft"}, Embedding: []float32{1}},
+		{ID: "none", NovelID: "novel", Content: "无关内容", Metadata: map[string]any{"chapter_index": 1, "chapter_status": "Draft"}, Embedding: []float32{1}},
+	}
+	if err := store.Add(context.Background(), entries); err != nil {
+		t.Fatal(err)
+	}
+	results, err := store.SearchByKeywords(context.Background(), "novel", []string{"林云", "青云山", "林"}, 4, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("results = %#v, want 2 hits", results)
+	}
+	if results[0].Entry.ID != "old-both" || results[0].Score != 2 {
+		t.Fatalf("first = %#v, want old-both score 2", results[0])
+	}
+	if results[1].Entry.ID != "old-one" || results[1].Score != 1 {
+		t.Fatalf("second = %#v, want old-one score 1", results[1])
+	}
+	// limit 生效。
+	limited, err := store.SearchByKeywords(context.Background(), "novel", []string{"林云"}, 4, 1)
+	if err != nil || len(limited) != 1 {
+		t.Fatalf("limited = %#v, err = %v", limited, err)
+	}
+	// 单字关键词被忽略。
+	if got, err := store.SearchByKeywords(context.Background(), "novel", []string{"林"}, 4, 10); err != nil || len(got) != 0 {
+		t.Fatalf("single-rune keywords = %#v, err = %v", got, err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/ai-novel/studio/internal/domain/memory"
 )
@@ -395,4 +396,81 @@ func cosineSimilarity(v1, v2 []float32) float32 {
 		norm2 += float64(v2[i]) * float64(v2[i])
 	}
 	return float32(dotProduct / (math.Sqrt(norm1) * math.Sqrt(norm2)))
+}
+
+// SearchByKeywords 按关键词在当前章之前的记忆正文中做确定性命中（与 EntVectorStore 行为一致）。
+func (s *MemoryVectorStore) SearchByKeywords(
+	ctx context.Context,
+	novelID string,
+	keywords []string,
+	beforeChapterIndex int,
+	limit int,
+) ([]memory.SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	keywords = normalizeKeywordQueries(keywords)
+	if len(keywords) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	options := memory.SearchOptions{BeforeChapterIndex: beforeChapterIndex}
+	results := make([]memory.SearchResult, 0)
+	for index := len(s.entries) - 1; index >= 0; index-- {
+		entry := s.entries[index]
+		if entry == nil || entry.NovelID != novelID || !memoryEntryWithinChapterBoundary(entry, options) {
+			continue
+		}
+		score := keywordHitScore(entry.Content, keywords)
+		if score <= 0 {
+			continue
+		}
+		results = append(results, memory.SearchResult{Entry: entry, Score: score})
+	}
+	// entries 按写入顺序（旧→新）排列；逆序遍历得到 新→旧 顺序，
+	// 同分时用 sort.SliceStable 保留该顺序（与 EntVectorStore 的排序一致）。
+	sort.SliceStable(results, func(i, j int) bool {
+		return results[i].Score > results[j].Score
+	})
+	if len(results) > limit {
+		results = results[:limit]
+	}
+	return results, nil
+}
+
+// normalizeKeywordQueries 去掉空白、去重并丢弃过短关键词（单字命中噪声太大）。
+func normalizeKeywordQueries(keywords []string) []string {
+	result := make([]string, 0, len(keywords))
+	seen := make(map[string]struct{}, len(keywords))
+	for _, keyword := range keywords {
+		keyword = strings.TrimSpace(keyword)
+		if utf8.RuneCountInString(keyword) < minKeywordRunes {
+			continue
+		}
+		if _, exists := seen[keyword]; exists {
+			continue
+		}
+		seen[keyword] = struct{}{}
+		result = append(result, keyword)
+	}
+	return result
+}
+
+// minKeywordRunes 是关键词召回允许的最短关键词长度（rune）；单字命中噪声太大。
+const minKeywordRunes = 2
+
+// keywordHitScore 返回正文命中的不同关键词数量（float32，便于和向量相似度共用 SearchResult.Score）。
+func keywordHitScore(content string, keywords []string) float32 {
+	if strings.TrimSpace(content) == "" {
+		return 0
+	}
+	lowered := strings.ToLower(content)
+	hits := 0
+	for _, keyword := range keywords {
+		if strings.Contains(lowered, strings.ToLower(keyword)) {
+			hits++
+		}
+	}
+	return float32(hits)
 }

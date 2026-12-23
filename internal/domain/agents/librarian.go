@@ -276,6 +276,45 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 		}
 	}
 
+	// 5b. 确定性关键词召回：用当前章相关实体名（角色名/别称/世界设定名）在历史记忆正文中直接命中。
+	// 专有名词在 embedding 空间里区分度差，纯向量检索容易漏掉关键前情；命中结果与向量结果合并参与统一排序。
+	if keywordStore, ok := l.vectorStore.(memory.KeywordMemoryStore); ok {
+		keywords := keywordMemoryKeywords(characters, settings)
+		if len(keywords) > 0 {
+			keywordResults, keywordErr := keywordStore.SearchByKeywords(
+				ctx,
+				state.NovelID,
+				keywords,
+				state.ChapterIndex,
+				maxKeywordMemoryResults,
+			)
+			if keywordErr != nil {
+				return state, fmt.Errorf("librarian keyword search: %w", keywordErr)
+			}
+			for _, result := range keywordResults {
+				if result.Entry == nil {
+					continue
+				}
+				content := strings.TrimSpace(result.Entry.Content)
+				if content == "" {
+					continue
+				}
+				result.Score = keywordMemorySimilarity(result.Score)
+				if result.Score <= 0 {
+					continue
+				}
+				current, exists := bestByContent[content]
+				if !exists {
+					bestByContent[content] = rankedMemory{result: result, order: memoryOrder}
+					memoryOrder++
+				} else if memoryResultLess(result, current.result) {
+					current.result = result
+					bestByContent[content] = current
+				}
+			}
+		}
+	}
+
 	memories := make([]rankedMemory, 0, len(bestByContent))
 	for _, result := range bestByContent {
 		memories = append(memories, result)
@@ -357,6 +396,56 @@ func (l *LibrarianAgent) Run(ctx context.Context, state *GenerationState) (*Gene
 	state.Context = contextBuilder.String()
 	state.CanonConstraints = canonConstraints
 	return state, nil
+}
+
+// maxKeywordMemoryResults 是确定性关键词召回的单次上限。
+// 关键词命中不依赖相似度阈值，作为向量召回的补充；上限避免旧记忆灌满上下文。
+const maxKeywordMemoryResults = 8
+
+// keywordMemoryKeywords 收集当前章相关实体名（角色名/别称/世界设定名），供确定性关键词召回使用。
+// 只取规范名与已登记的别称，不扫描原文，避免噪声词命中无关记忆。
+func keywordMemoryKeywords(
+	characters []*domain.Character,
+	settings []*domain.WorldSetting,
+) []string {
+	keywords := make([]string, 0, len(characters)*2+len(settings))
+	seen := make(map[string]struct{}, len(characters)*2+len(settings))
+	appendKeyword := func(value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		if _, exists := seen[value]; exists {
+			return
+		}
+		seen[value] = struct{}{}
+		keywords = append(keywords, value)
+	}
+	for _, character := range characters {
+		if character == nil {
+			continue
+		}
+		appendKeyword(character.Name)
+		for _, alias := range character.Aliases {
+			appendKeyword(alias)
+		}
+	}
+	for _, setting := range settings {
+		if setting == nil {
+			continue
+		}
+		appendKeyword(setting.Name)
+	}
+	return keywords
+}
+
+// keywordMemorySimilarity 把关键词命中数（1..N）映射到与向量相似度同一量纲（0..1），
+// 便于两类结果合并排序：命中 1 个关键词约等于 0.7 相似度，命中越多越接近 1。
+func keywordMemorySimilarity(hits float32) float32 {
+	if hits <= 0 {
+		return 0
+	}
+	return 1 - 0.6/(hits+1)
 }
 
 // maxInjectedForeshadows 是单次生成注入的未回收伏笔上限，避免长篇小说伏笔无限累积撑爆上下文。
