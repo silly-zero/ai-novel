@@ -188,6 +188,19 @@ func run() error {
 	director := agents.NewDirectorAgent(llmAdapter)
 	writer := agents.NewWriterAgent(llmAdapter)
 	reviewer := agents.NewReviewerAgent(reviewerLLM)
+	// 主审查模型（通常是推理模型）偶发返回空响应时，用派生模型（通常是非推理模型）兜底再审查一次，
+	// 避免整章未经审查就软通过。仅当两者模型不同时才设置，避免同模型重复重试。
+	reviewerModel := strings.TrimSpace(cfg.LLM.Reviewer.Model)
+	if reviewerModel == "" {
+		reviewerModel = strings.TrimSpace(cfg.LLM.Chat.Model)
+	}
+	derivedModel := strings.TrimSpace(cfg.LLM.Derived.Model)
+	if derivedModel == "" {
+		derivedModel = strings.TrimSpace(cfg.LLM.Chat.Model)
+	}
+	if derivedModel != reviewerModel {
+		reviewer.WithFallback(derivedLLM)
+	}
 	librarian := agents.NewLibrarianAgent(llmAdapter, embedder, vStore, charRepo, worldRepo, agents.LibrarianConfig{
 		SearchOptions: memory.SearchOptions{
 			CandidateLimit:       cfg.RAG.CandidateLimit,

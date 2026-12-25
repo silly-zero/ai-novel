@@ -5,6 +5,7 @@ configs/config.yaml
 !.env.example
 docs/
 .claude
+eval-reports/
 # 本地编译产物
 /main
 /server

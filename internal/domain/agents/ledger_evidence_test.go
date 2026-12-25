@@ -69,8 +69,12 @@ func TestNewLedgerEntitiesRequireStaticEvidence(t *testing.T) {
 	character := &CharacterExtraction{Characters: []CharacterUpdate{{
 		Name: "林云", Gender: "男", CurrentStatus: "站在门口", IdentityEvidence: "林云", StateEvidence: "站在门口",
 	}}}
-	if err := validateCharacterExtractionForDraft(character, nil, "林云站在门口。"); err == nil || !strings.Contains(err.Error(), "static_evidence") {
+	// 角色缺少 static_evidence 时不再整段失败：静态字段被丢弃，角色（含 current_status）保留。
+	if err := validateCharacterExtractionForDraft(character, nil, "林云站在门口。"); err != nil {
 		t.Fatalf("character error=%v", err)
+	}
+	if character.Characters[0].Gender != "" || character.Characters[0].CurrentStatus != "站在门口" {
+		t.Fatalf("character after drop = %#v", character.Characters[0])
 	}
 	world := []WorldSettingUpdate{{
 		Name: "青云山", Category: "地理", Description: "宗门", CurrentState: "山门封闭", IdentityEvidence: "青云山", StateEvidence: "山门封闭",
@@ -173,7 +177,43 @@ func TestCharacterStaticEvidenceRequiredOnlyForWrittenStaticFields(t *testing.T)
 	}
 	existing[0].Background = ""
 	extracted.Characters[0].Background = "边城"
-	if err := validateCharacterExtractionForDraft(extracted, existing, "林云停在门口。"); err == nil || !strings.Contains(err.Error(), "static_evidence") {
+	// 补齐已有角色的静态字段但缺少 static_evidence：丢弃该静态字段，角色保留。
+	if err := validateCharacterExtractionForDraft(extracted, existing, "林云停在门口。"); err != nil {
 		t.Fatalf("error = %v", err)
+	}
+	if extracted.Characters[0].Background != "" || extracted.Characters[0].CurrentStatus != "停在门口" {
+		t.Fatalf("character after drop = %#v", extracted.Characters[0])
+	}
+}
+
+func TestCharacterStaticEvidenceMissingDropsStaticFieldsOnly(t *testing.T) {
+	// 模型给新角色填了静态字段但漏写 static_evidence：只丢弃静态字段，角色与 current_status 保留。
+	extracted := &CharacterExtraction{Characters: []CharacterUpdate{{
+		Name: "沈砚", Gender: "男", Age: 20, Appearance: "清瘦", Personality: "警觉", Background: "被逐弟子",
+		CurrentStatus: "押镖途中", IdentityEvidence: "沈砚", StateEvidence: "押镖途中",
+	}}}
+	if err := validateCharacterExtractionForDraft(extracted, nil, "沈砚押镖途中。"); err != nil {
+		t.Fatalf("missing static_evidence should degrade, not fail: %v", err)
+	}
+	got := extracted.Characters[0]
+	if got.Gender != "" || got.Age != 0 || got.Appearance != "" || got.Personality != "" || got.Background != "" {
+		t.Fatalf("static fields were not dropped: %#v", got)
+	}
+	if got.CurrentStatus != "押镖途中" || got.StateEvidence != "押镖途中" || got.IdentityEvidence != "沈砚" {
+		t.Fatalf("character identity/state were lost: %#v", got)
+	}
+}
+
+func TestCharacterStaticEvidenceFabricatedIsDropped(t *testing.T) {
+	// static_evidence 填了但无法在正文溯源：同样丢弃静态字段，不整段失败。
+	extracted := &CharacterExtraction{Characters: []CharacterUpdate{{
+		Name: "沈砚", Gender: "男", CurrentStatus: "押镖途中", IdentityEvidence: "沈砚",
+		StaticEvidence: "完全不存在的证据", StateEvidence: "押镖途中",
+	}}}
+	if err := validateCharacterExtractionForDraft(extracted, nil, "沈砚押镖途中。"); err != nil {
+		t.Fatalf("fabricated static_evidence should degrade, not fail: %v", err)
+	}
+	if extracted.Characters[0].Gender != "" || extracted.Characters[0].StaticEvidence != "" {
+		t.Fatalf("static fields were not dropped: %#v", extracted.Characters[0])
 	}
 }

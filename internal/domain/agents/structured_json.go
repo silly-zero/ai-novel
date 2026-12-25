@@ -25,12 +25,29 @@ type structuredResponseError struct {
 	preview  string
 }
 
+// structuredResponseCauseMaxRunes 是 Error() 中附带失败原因的最大长度。
+// 原因只用于诊断日志，截断避免把大段模型输出或校验细节带进日志行。
+const structuredResponseCauseMaxRunes = 200
+
 func (e *structuredResponseError) Error() string {
-	return fmt.Sprintf(
+	message := fmt.Sprintf(
 		"%s structured response invalid after %d attempts",
 		e.agent,
 		e.attempts,
 	)
+	if e.cause == nil {
+		return message
+	}
+	// 附上具体校验失败原因（如 evidence 不匹配、字段缺失），否则日志只能看到笼统的
+	// “invalid after 2 attempts”，无法判断是哪条规则失败。
+	reason := strings.TrimSpace(e.cause.Error())
+	if reason == "" {
+		return message
+	}
+	if runes := []rune(reason); len(runes) > structuredResponseCauseMaxRunes {
+		reason = string(runes[:structuredResponseCauseMaxRunes]) + "…"
+	}
+	return message + ": " + reason
 }
 
 func (e *structuredResponseError) SafeDiagnosticCode() string {

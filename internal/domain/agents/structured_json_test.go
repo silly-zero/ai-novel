@@ -2648,3 +2648,85 @@ func TestReviewerNormalReviewClearsReviewDegradedFlag(t *testing.T) {
 		t.Fatalf("state = %#v, want approved without ReviewDegraded", got)
 	}
 }
+
+func TestStructuredResponseErrorIncludesBoundedCause(t *testing.T) {
+	err := &structuredResponseError{
+		agent:    "character",
+		attempts: 2,
+		cause:    errors.New("characters[0].state_evidence must be an exact draft substring"),
+	}
+	if got := err.Error(); !strings.Contains(got, "character structured response invalid after 2 attempts") ||
+		!strings.Contains(got, "characters[0].state_evidence must be an exact draft substring") {
+		t.Fatalf("error = %q", got)
+	}
+	long := &structuredResponseError{
+		agent:    "world",
+		attempts: 2,
+		cause:    errors.New(strings.Repeat("字", structuredResponseCauseMaxRunes*3)),
+	}
+	got := long.Error()
+	if len([]rune(got)) > 300 || !strings.Contains(got, "…") {
+		t.Fatalf("long cause was not bounded: %d runes", len([]rune(got)))
+	}
+}
+
+func TestReviewerDegradedReasonIsSafeCategoryOnly(t *testing.T) {
+	llm := &queuedStructuredLLM{responses: []string{"not json", "still not json"}}
+	state := &GenerationState{Draft: strings.Repeat("文", 2500)}
+	got, err := NewReviewerAgent(llm).Run(context.Background(), state)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !got.ReviewDegraded || got.ReviewDegradedReason == "" {
+		t.Fatalf("degraded state = %#v", got)
+	}
+	if strings.Contains(got.ReviewDegradedReason, "not json") {
+		t.Fatalf("reason leaked model output: %q", got.ReviewDegradedReason)
+	}
+}
+
+func TestReviewerEmptyResponseFallsBackToBackupModel(t *testing.T) {
+	primary := &queuedStructuredLLM{errors: []error{&llminfra.ModelResponseError{}}}
+	backup := &queuedStructuredLLM{responses: []string{
+		`{"passed":true,"continuity_assessment":{"chapter_head":null,"chapter_tail":{"satisfied":true,"evidence":"文"}},"contract_assessment":null,"critique":""}`,
+	}}
+	state := &GenerationState{Draft: strings.Repeat("文", 2500)}
+	got, err := NewReviewerAgent(primary).WithFallback(backup).Run(context.Background(), state)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !got.IsApproved || got.ReviewDegraded {
+		t.Fatalf("state = %#v, want approved without degraded", got)
+	}
+	if primary.calls != 1 || backup.calls != 1 {
+		t.Fatalf("primary calls=%d backup calls=%d, want 1 and 1", primary.calls, backup.calls)
+	}
+}
+
+func TestReviewerEmptyResponseWithoutFallbackStaysDegraded(t *testing.T) {
+	primary := &queuedStructuredLLM{errors: []error{&llminfra.ModelResponseError{}}}
+	state := &GenerationState{Draft: strings.Repeat("文", 2500)}
+	got, err := NewReviewerAgent(primary).Run(context.Background(), state)
+	if err != nil || !got.IsApproved || !got.ReviewDegraded || got.ReviewDegradedReason != "empty_model_response" {
+		t.Fatalf("state=%#v error=%v", got, err)
+	}
+}
+
+func TestReviewerJSONShapeFailureFallsBackToBackupModel(t *testing.T) {
+	// 主模型返回数组而非对象（reviewer_json_shape_type），属于协议失败，应触发备用模型。
+	primary := &queuedStructuredLLM{responses: []string{`[]`, `[]`}}
+	backup := &queuedStructuredLLM{responses: []string{
+		`{"passed":true,"continuity_assessment":{"chapter_head":null,"chapter_tail":{"satisfied":true,"evidence":"文"}},"contract_assessment":null,"critique":""}`,
+	}}
+	state := &GenerationState{Draft: strings.Repeat("文", 2500)}
+	got, err := NewReviewerAgent(primary).WithFallback(backup).Run(context.Background(), state)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !got.IsApproved || got.ReviewDegraded {
+		t.Fatalf("state = %#v, want approved without degraded", got)
+	}
+	if backup.calls != 1 {
+		t.Fatalf("backup calls = %d, want 1", backup.calls)
+	}
+}

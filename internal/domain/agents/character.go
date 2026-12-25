@@ -271,8 +271,23 @@ func validateCharacterExtractionForDraft(
 			(existingCharacter != nil && strings.TrimSpace(existingCharacter.Appearance) == "" && update.Appearance != "") ||
 			(existingCharacter != nil && strings.TrimSpace(existingCharacter.Personality) == "" && update.Personality != "") ||
 			(existingCharacter != nil && strings.TrimSpace(existingCharacter.Background) == "" && update.Background != "")
-		if err := checkEvidence(fmt.Sprintf("characters[%d].static_evidence", index), update.StaticEvidence, staticRequired); err != nil {
-			return err
+		if staticRequired {
+			// 静态字段缺少可溯源证据时，丢弃静态字段而不是让整段抽取失败：
+			// 角色仍保留 current_status（有 state_evidence 校验），避免人物记忆整段丢失。
+			// 实测模型常给新角色填静态字段却漏写 static_evidence，因此这里做容错降级。
+			if err := checkEvidence(fmt.Sprintf("characters[%d].static_evidence", index), update.StaticEvidence, true); err != nil {
+				update.Gender = ""
+				update.Age = 0
+				update.Appearance = ""
+				update.Personality = ""
+				update.Background = ""
+				update.StaticEvidence = ""
+			}
+		} else if strings.TrimSpace(update.StaticEvidence) != "" {
+			// 静态字段不是必填时，若模型仍给了证据，校验其可溯源；不可溯源就忽略该证据（静态字段本身不依赖它）。
+			if err := checkEvidence(fmt.Sprintf("characters[%d].static_evidence", index), update.StaticEvidence, false); err != nil {
+				update.StaticEvidence = ""
+			}
 		}
 		if err := checkEvidence(fmt.Sprintf("characters[%d].state_evidence", index), update.StateEvidence, true); err != nil {
 			return err

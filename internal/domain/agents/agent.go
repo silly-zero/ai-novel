@@ -159,6 +159,7 @@ type GenerationState struct {
 	DerivedDegradedReason      string                       `json:"-"` // 派生处理完成但降级（如结构化抽取失败）的原因
 	ReviewFailureArea          string                       `json:"-"` // Reviewer 最终质量失败的固定安全区域
 	ReviewDegraded             bool                         `json:"-"` // Reviewer 结构化协议失败，本次审查被软通过（正文未真正经过质量审查）
+	ReviewDegradedReason       string                       `json:"-"` // 审查降级的安全原因（仅用于诊断日志，不含正文内容）
 	SaveEligible               bool                         `json:"-"` // 质量重试耗尽后允许基础校验通过的正文保存
 	RetryCount                 int                          // 重试次数
 	IsApproved                 bool                         // 是否通过审查

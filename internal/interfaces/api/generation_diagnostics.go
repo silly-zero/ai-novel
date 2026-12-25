@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ai-novel/studio/ent"
@@ -236,11 +237,15 @@ func logGenerationDiagnostic(
 
 // logReviewDegraded 记录一次“审查结构化协议失败被软通过”的降级事件：
 // 正文已按通过处理，但实际没有经过模型质量审查，便于事后排查生成质量波动。
-func logReviewDegraded(generationID string) {
-	log.Printf(
+func logReviewDegraded(generationID, reason string) {
+	fields := fmt.Sprintf(
 		"[Generation] generation_id=%s stage=chapter_generation status=success review_degraded=true",
 		sanitizeGenerationDiagnosticID(generationID),
 	)
+	if reason = strings.TrimSpace(reason); reason != "" {
+		fields += " review_degraded_reason=" + reason
+	}
+	log.Print(fields)
 }
 
 func sanitizeGenerationDiagnosticID(generationID string) string {

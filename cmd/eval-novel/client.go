@@ -93,6 +93,36 @@ func (c *apiClient) setNovelIdea(ctx context.Context, novelID, idea, outline, st
 	return err
 }
 
+// generateAndSaveOutline 先用 preview-context 生成全书大纲，再写回小说。
+// 不先落盘大纲的话，每章生成时 Architect 都会从 idea 重新生成一遍大纲，
+// 不同章节可能得到不同的人物名/设定（实测出现过主角名从“陆铮”变成“沈砚”），
+// 评测结果会被这种不一致污染。正式使用时前端同样要求先保存大纲。
+func (c *apiClient) generateAndSaveOutline(ctx context.Context, novelID, idea string) (string, error) {
+	data, err := c.doJSON(ctx, http.MethodPost, "/api/v1/novel/preview-context", map[string]any{
+		"novel_id":      jsonNumber(novelID),
+		"chapter_index": 1,
+		"idea":          idea,
+		"outline_mode":  "full",
+	})
+	if err != nil {
+		return "", err
+	}
+	var response struct {
+		FullOutline string `json:"full_outline"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return "", fmt.Errorf("decode preview-context response: %w", err)
+	}
+	outline := strings.TrimSpace(response.FullOutline)
+	if outline == "" {
+		return "", fmt.Errorf("preview-context returned an empty outline")
+	}
+	if _, err := c.doJSON(ctx, http.MethodPut, "/api/v1/novels/"+novelID, map[string]any{"outline": outline}); err != nil {
+		return "", fmt.Errorf("save outline: %w", err)
+	}
+	return outline, nil
+}
+
 // generationTerminal 对应后端 SSE terminal 事件的载荷。
 type generationTerminal struct {
 	GenerationID  string   `json:"generation_id"`

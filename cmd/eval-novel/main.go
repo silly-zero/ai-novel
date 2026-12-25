@@ -53,6 +53,14 @@ func run(args []string) error {
 	if err := client.setNovelIdea(ctx, novelID, opts.idea, opts.outline, opts.stylePrompt); err != nil {
 		return fmt.Errorf("set novel idea: %w", err)
 	}
+	if strings.TrimSpace(opts.outline) == "" {
+		fmt.Fprintln(os.Stderr, "[eval] generating and saving full outline...")
+		outline, err := client.generateAndSaveOutline(ctx, novelID, opts.idea)
+		if err != nil {
+			return fmt.Errorf("generate outline: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "[eval] outline saved (%d chars)\n", len([]rune(outline)))
+	}
 
 	chapters, err := generateChapters(ctx, client, novelID, opts, os.Stderr)
 	if err != nil {

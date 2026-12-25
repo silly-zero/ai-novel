@@ -1829,7 +1829,7 @@ func (s *Server) HandleGenerateChapter(w http.ResponseWriter, r *http.Request) {
 			logGenerationDiagnostic(generationID, failedStage, "cancelled", result.ErrorCode, runErr)
 		} else if finalState != nil && finalState.ReviewDegraded {
 			// 审查结构化协议失败被软通过：正文未真正经过质量审查，记录一条降级诊断便于排查。
-			logReviewDegraded(generationID)
+			logReviewDegraded(generationID, finalState.ReviewDegradedReason)
 		}
 
 		if result.Status == generationStatusSuccess && persist {
